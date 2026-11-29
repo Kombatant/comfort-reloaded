@@ -1,107 +1,119 @@
-# Comfort & Startup (`hmgapi-comfort`)
+# Comfort Reloaded (`comfort-reloaded`)
 
-A **Material Design 3** cabin comfort & startup automation mod for **Hyundai, Kia, and Genesis Gen5W** widescreen head units running **[HMG-API](https://github.com/Open-HMG/HMG-API)** (`>= 1.0.0`).
+Automatic seat and steering-wheel comfort, and startup-notice dismissal, for **Hyundai, Kia and Genesis Gen5W**
+widescreen head units running **NEMESIS**. A ccNC-style screen lives on the car's `1920×720` display.
 
-Automatically dismisses the infotainment startup confirmation screen across cold boots and QuickBoot wakes, warms your seats and steering wheel across 3 customizable winter temperature tiers, ventilates front seats across 3 summer cooling tiers, and gives you a native two-pane **Material Design 3** dashboard right on your car's `1920×720` display.
-
-> **Looking for the full one-tap US Ioniq 5 bundle?** Comfort & Startup is also included in **[`gen5w-suite`](https://github.com/lemoyneiv/gen5w-suite)**. This repository provides **standalone packages** for the **NEMESIS Package Store**, NEMESIS USB, and the HMG-API app on any Gen5W vehicle.
+Comfort Reloaded is a fork of **[Comfort & Startup](https://github.com/lemoyneiv/hmgapi-comfort)** by lemoyneiv,
+reworked to run on NEMESIS alone. It doesn't use or support HMG-API.
 
 ---
 
 ## Features
 
-- **Instant Startup Confirmation Dismissal (`WelcomeDaemon`)**
-  - Lightweight Android-stage daemon (`start: "android"`) that dismisses the infotainment consent notice right after `sys.boot_completed=1` on cold boot and within `200 ms` on QuickBoot suspend-to-RAM resume—only while safely in Park (`P`), while deferring background climate service startup by `12 s` on cold boot so Wireless CarPlay / Android Auto connects with zero IPC contention and staying dormant during dark/silent parked wakes.
-  - Configurable **Dismiss Delay (`0–2500 ms`)** if you prefer a brief pause after wake.
-- **3-Tier Cold-Weather Seat & Steering Wheel Warming**
-  - Automatic **Metric (`°C`) & Imperial (`°F`) Vehicle Unit Support**: detects your car's active temperature unit setting (`°C` or `°F`) automatically, displays live outside temperature and seasonal spectrum ranges in your preferred unit, and steps thresholds in whole `1 °C` or `1 °F` increments (defaults: `≤ -4 °C` / `25 °F` → L3, `≤ 3 °C` / `38 °F` → L2, `≤ 10 °C` / `50 °F` → L1, plus independent **Steering Wheel Heat** at `≤ 7 °C` / `45 °F`).
-  - Activates both on **EV Ready** drive starts and during **plugged-in / charging / Utility Mode** cabin sessions when you enter **Ignition ON** (`Start` without brake while tethered, shown as `Charge · ON`)—while distinguishing unpowered **ACC** standby (`Charge · ACC`) and staying completely silent during unoccupied overnight charging or dark-screen remote Bluelink wakes.
-  - Includes a standalone UID-1000 `DATC` / `BCM` Binder push bridge so live outside temperature (`°C` and `°F`) and steering wheel heat recover immediately on QuickBoot wakes while plugged in and charging, ignores raw `-40` pre-CAN wake sentinels, verifies seat/wheel state closed-loop against BCM/VR, and **never overrides** active Bluelink or manual seat/wheel settings.
-- **3-Tier Warm-Weather Front Seat Ventilation**
-  - Automatic summer seat cooling thresholds (`1 °C` or `1 °F` increments) for **Level 3**, **Level 2**, and **Level 1** front ventilation (defaults: `≥ 35 °C` / `95 °F` → L3, `≥ 29 °C` / `85 °F` → L2, `≥ 24 °C` / `75 °F` → L1) on vehicles equipped with ventilated seats—automatically hidden on trims without ventilated seats.
-- **Automatic Front-Passenger Occupancy Detection, Trim-Aware Hardware Detection & Rear Seat Policies**
-  - **Automatic Trim Capability Detection**: reads live Gen5W `BCM` / `USM` seat option codes (`*SeatHeatOption`) and silently hides ventilated front-seat or heated rear-seat tiles, toggles, policies, and summer threshold cards when not equipped on the vehicle.
-  - **Front Passenger Policy** (`Off`, `-1 Step` gentler than driver, or `Match` driver) for both heating and cooling.
-  - **Only When Passenger Detected** *(enabled by default)*: reads live Gen5W seat-occupancy classification & buckle sensors (`HSCAN.getOccupancy`, `SYS.getClassStatus`, `HSCAN.getAsstStBltSwSta`) so solo drives never heat or cool an empty passenger seat—and **automatically turns on passenger comfort mid-session** if a passenger sits down or buckles up after startup.
-  - **Rear Heated Seats Policy** (`Off`, `-1 Step`, or `Match` up to 2 rear levels) on vehicles equipped with rear seat heaters.
-- **Material Design 3 Widescreen Dashboard (`1920×720`)**
-  - Adaptive **Day / Night** M3 tonal surfaces (`UiModeManager`), animated stadium switches, segmented controls, live cabin seat preview tiles, a seasonal comfort spectrum bar with live outside temperature pin, one-tap **Run Climate Check** test button, **Star (★) Key** binding support, and stock-gradient Gen5W launcher tiles.
-  - Zero `/system` file modifications and zero firmware-specific hook points—removing or disabling the mod leaves the head unit 100% stock.
-
----
+- **Seat and wheel heat on cold starts.** Three winter tiers for the driver seat, plus the steering wheel, from
+  the outside temperature (defaults `≤ -4 °C / 25 °F` High, `≤ 3 °C / 38 °F` Medium, `≤ 10 °C / 50 °F` Low,
+  wheel `≤ 7 °C / 45 °F`). Works on EV Ready starts and in plugged-in Ignition ON cabin sessions.
+- **Seat ventilation on hot starts.** Three summer tiers for the front seats (`≥ 24 / 29 / 35 °C`,
+  `75 / 85 / 95 °F`), on trims that have ventilated seats.
+- **Follow outside temperature** *(off by default)*. Keeps stepping the seats and wheel during the drive when
+  the temperature crosses a threshold. It needs a 1 °C / 2 °F margin past the threshold, held for a minute, so
+  a reading hovering on a threshold doesn't toggle anything. Any seat or wheel change you make by hand turns
+  it off.
+- **Passenger and rear seats.** The front passenger can be Off, one step gentler than the driver, or match the
+  driver, and only when the seat sensors detect someone (also when they sit down later). Rear heated seats
+  have the same choices.
+- **Trim-aware.** Reads the car's seat option codes and hides ventilation or rear-seat controls the car
+  doesn't have.
+- **°C and °F.** Follows the car's own temperature unit setting.
+- **Never overrides you.** Seats or the wheel already on at the start (from Bluelink or by hand) are never
+  turned down.
+- **Startup notice dismissal** *(off by default)*. Confirms the Park safety notice on cold boot and QuickBoot
+  wake. Only in Park, once per start.
+- **ccNC-style screen.** Full screen, with a category list (Overview, Seats & Wheel, Thresholds, Startup
+  Notice) and the seats drawn as in ccNC's seat pop-up. With
+  [ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w) installed it follows your ccNC theme, accent,
+  wallpaper and fonts; without it, it uses the ccNC Nebula colours and the system font.
 
 ## Requirements
 
-- A **Hyundai, Kia, or Genesis** vehicle with a **Gen5W** navigation head unit.
-- **[HMG-API](https://github.com/Open-HMG/HMG-API)** `1.0.0` or newer installed ([Installing HMG-API](https://github.com/Open-HMG/HMG-API/wiki/Installing-HMG-API)).
-- **NEMESIS** (`>= 1.16`) if installing from the **NEMESIS Package Store** or a NEMESIS USB stick.
+- A Hyundai, Kia or Genesis with a **Gen5W** head unit.
+- **NEMESIS 1.17** or newer (tested on 1.17.2).
 
----
+## Install
 
-## Installation
+1. Download `NEMESIS.data` and `comfort-reloaded.zip` from the
+   [latest release](https://github.com/Kombatant/comfort-reloaded/releases).
+2. Copy **both** files, as they are, to the root of an empty FAT32 or exFAT USB stick. Don't unzip
+   `comfort-reloaded.zip`.
+3. With Android up, plug the stick in and accept the install prompt. Remove the stick once it's queued.
+4. Open it from **NEMESIS Manager → My Packages → Comfort Reloaded → Launch** (or from the app list).
 
-Install **[HMG-API](https://github.com/Open-HMG/HMG-API/wiki/Installing-HMG-API)** first, then install Comfort & Startup using whichever method you prefer:
+NEMESIS won't install Comfort Reloaded next to packages that also drive the seats or the startup notice:
+`hmgapi.hmgapi-comfort`, `coldstart.heat`, `local.hkmc.factory82` and the earlier test build `nemesis_comfort`.
+Uninstall those first. Settings from `nemesis_comfort` are carried over.
 
-| Release Asset | Use For |
-|---|---|
-| **`hmgapi-comfort-v<version>-nemesis-package.zip`** | **NEMESIS Package Store** (`hmgapi.hmgapi-comfort`) or `nemesis install` *(do not unzip onto a flash drive)* |
-| **`hmgapi-comfort-v<version>-nemesis-usb.zip`** | Installing via **NEMESIS** from a FAT32 / exFAT USB flash drive |
-| **`hmgapi-comfort-v<version>-hmgapi-usb.zip`** | Installing via the **HMG-API** app (**Updates** tab) from a FAT32 / exFAT USB flash drive |
-| **`hmgapi-comfort-v<version>.zip`** | Signed HMG-API mod package on its own (`hmgapid engine install`) |
+### Check it works
 
-### Option 1 — NEMESIS Package Store
-Search for **Comfort & Startup** (`hmgapi.hmgapi-comfort`) in the **NEMESIS Package Store** and tap **Install**. Tapping **Launch** in NEMESIS Manager opens the **Comfort** Material 3 dashboard directly.
+1. **NEMESIS Manager → Services:** `comfort-reloaded/comfortd` is running.
+2. Open Comfort Reloaded: the Overview shows the outside temperature and **Service connected**.
+3. With the car on and in Park, tap **Run Now** on the Overview.
 
-### Option 2 — With NEMESIS (USB Flash Drive)
-1. Unzip **`hmgapi-comfort-v<version>-nemesis-usb.zip`** to the root of a **FAT32** or **exFAT** USB drive so `NEMESIS.data` and `packages/` are at the top level (keep only one NEMESIS USB package on the stick).
-2. With Android booted on the head unit, plug the USB drive into the car's data USB port and accept the **Comfort & Startup** install prompt.
-3. Remove the USB drive once complete. *(Note: automatically refuses to install alongside legacy `coldstart.heat` or `local.hkmc.factory82` packages so two mods never fight over seat heat or startup notice dismissal—uninstall those first if prompted.)*
+The daemon's log is in **NEMESIS Manager → Logs** (`comfort-reloaded/comfortd`), or on the unit at
+`/data/nemesis/logs/comfort-reloaded/comfortd.log`. Every command and the car's answer is logged there.
 
-### Option 3 — With the HMG-API App (USB Flash Drive)
-1. Unzip **`hmgapi-comfort-v<version>-hmgapi-usb.zip`** to the root of a **FAT32** or **exFAT** USB drive so the drive contains `HMGAPI/updates/hmgapi-comfort-v<version>.zip`.
-2. Plug the drive into the car, open the **HMG-API** app → **Updates**, install **Comfort & Startup**, and tap **Apply changes**.
+## How it works
 
----
+- **`comfortd`** is a NEMESIS service (`uid=system`) that runs `WelcomeDaemon` from the APK with `app_process`.
+  It handles the startup-notice fast path, and reads and drives the car's own services by name: `USMManager`
+  seat steps, `VRManager` wheel heat, `IMicomFactoryService` for the notice, BCM / SYS / HEV / HSCAN for
+  readings, and DATC / BCM push listeners for outside temperature and wheel state. The full list is at the
+  top of `GenFiveCar.java`.
+- **The app** (`io.github.kombatant.comfortreloaded`) runs the climate logic and the screen. It talks to the
+  daemon over a private abstract Unix socket (`@comfort-reloaded.carlink`). Only the app, system and root may
+  connect.
+- **Settings** are kept by the daemon in `/data/nemesis/userdata/comfort-reloaded/settings.json`, so they
+  survive package updates. NEMESIS **Wipe** removes them.
+- **Command guards:** only the levels a seat has, rear seats have no ventilation, and the startup notice only
+  in Park, once per start, and only when its setting is on.
 
-## Required First-Run Permissions in HMG-API
+## Build
 
-HMG-API protects vehicle climate and startup commands behind owner switches. After installing **Comfort & Startup**, open the **HMG-API** app → **Settings / Permissions** once and turn on:
-
-1. **Dismiss the startup notice** (global owner switch + **Comfort & Startup** `startup_notice`)
-2. **Seat heat** (`seat_heat` for **Comfort & Startup**)
-3. **Seat ventilation** (`seat_vent` for **Comfort & Startup**, if your car has ventilated seats)
-4. **Steering wheel heat** (`wheel_heat` for **Comfort & Startup**, if your car has a heated wheel)
-
-Then open **Comfort** from the head unit's **All Apps** screen (or **NEMESIS Manager → Launch**, or bind **Comfort & Startup** to your steering-wheel/dash **★** button) and tap **Run Climate Check** to test immediately.
-
----
-
-## Compatibility
-
-Comfort & Startup uses HMG-API's cross-vehicle `vehicle` service (`outside_temp`, `outside_temp_f`, `hv.ready`, `gear.park`, `charging`, `seat_heat.*`, `seat_vent.*`, `seat_state.*`, `wheel_heat`, `startup_notice`) and requires **no per-firmware bytecode hooks**.
-
-| Vehicle | Firmware Tested | HMG-API |
-|---|---|---|
-| Hyundai Ioniq 5 (`NEEV`, `NEEV23`, `NEEV23SE`, US) | `260507`, `260903` | `1.1.0-rc.3+` |
-
-Tried it on another Hyundai, Kia, or Genesis Gen5W vehicle? Open a [Car Compatibility Report](../../issues/new?template=car-report.yml) to add your model to the table!
-
----
-
-## Building from Source
+On Ubuntu 24.04:
 
 ```sh
+sudo apt-get install aapt dalvik-exchange android-sdk-platform-23 apksigner zipalign mksh libandroid-json-java zip
 ./build.sh
 ```
 
-`build.sh` automatically downloads and SHA-256-verifies the official **[Open-HMG/HMG-API](https://github.com/Open-HMG/HMG-API)** Mod SDK pinned in [`hmgapi-sdk.json`](hmgapi-sdk.json), compiles `Comfort.apk` targeting Android 4.4.2 (`API 19`), runs all host policy unit tests (`hmgapi-comfort/tools/unit/test.sh`), package tests (`hmgapi-comfort/test.sh`), and head-unit `mksh` script checks (`check-scripts.sh`), and writes signed HMG-API + NEMESIS packages into `dist/`.
+This runs the host tests, then writes:
 
-Official releases are signed with author key **`28ad71e0-07c0-8e61-8bf3-380cc71f9280`** (`lemoyneiv`).
+| Output | What it is |
+|---|---|
+| `dist/usb/NEMESIS.data` + `dist/usb/comfort-reloaded.zip` | the two files for a USB stick |
+| `dist/comfort-reloaded-<version>.zip` | the NEMESIS package (for the Package Store or `nemesis install`) |
+| `dist/SHA256SUMS` | checksums |
 
----
+The APK is signed with `~/.comfort-reloaded/app.p12`, which is created on the first build. Set `COMFORT_KEY`,
+`COMFORT_KEY_PASS` and `COMFORT_KEY_ALIAS` to use your own key.
 
-## License & Disclaimer
+## Releases
 
-Licensed under **[GNU AGPL-3.0](LICENSE)**. Built on **[Open-HMG/HMG-API](https://github.com/Open-HMG/HMG-API)**.
+Push a tag that matches `package-version` in `pkg/NEMESIS.data` (for example `v0.3.0`). The **Release**
+workflow builds, tests and publishes the files above. To sign with a fixed key, add the repository secrets
+`APP_KEY_P12` (the base64-encoded PKCS#12 file), `APP_KEY_PASS` and, optionally, `APP_KEY_ALIAS`. Without
+them each release gets a fresh key; that's fine on NEMESIS, which removes the old version before installing
+the new one.
 
-Not affiliated with or endorsed by Hyundai, Kia, or Genesis. Modifying your vehicle's infotainment head unit is at your own risk.
+## Credits and license
+
+- **[Comfort & Startup](https://github.com/lemoyneiv/hmgapi-comfort)** by lemoyneiv: the original app, climate
+  logic and screen. AGPL-3.0.
+- **[Open-HMG/HMG-API](https://github.com/Open-HMG/HMG-API)**: the command guards and the stock-method map
+  that `CarCommands` and `GenFiveCar` are ported from. AGPL-3.0.
+- **[ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w)** by Jacob Pantuso: the ccNC look (theme table,
+  background, top bar, switch). MIT.
+- **[NEMESIS](https://github.com/xwtk/hmg_nemesis)**: the package format and service manager, and
+  `tools/make_nemesis_package.py`. AGPL-3.0.
+
+Comfort Reloaded is licensed under the **GNU AGPL-3.0** (see `LICENSE`). It isn't affiliated with or endorsed
+by Hyundai, Kia, Genesis or Mobis.

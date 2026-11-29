@@ -1,0 +1,214 @@
+package io.github.kombatant.comfortreloaded;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Host tests for the daemon backend: CarCommands guards (against a fake car), the CarLink
+ * wire format, CarSettings storage, and CarLinkServer.dispatch with the real GenFiveCar on a machine
+ * that has no car services (every reading must come back "-", every command "failed:", never a crash).
+ */
+public final class CarLinkTest {
+    private static int failures;
+
+    private static void check(String name, Object want, Object got) {
+        boolean ok = want == null ? got == null : want.equals(got);
+        System.out.println((ok ? "ok    " : "FAIL  ") + name + (ok ? "" : "  want=<" + want + "> got=<" + got + ">"));
+        if (!ok) failures++;
+    }
+
+    private static void contains(String name, String needle, String got) {
+        boolean ok = got != null && got.contains(needle);
+        System.out.println((ok ? "ok    " : "FAIL  ") + name + (ok ? "" : "  want contains <" + needle + "> got=<" + got + ">"));
+        if (!ok) failures++;
+    }
+
+    static final class FakeCar implements CarCommands.Car {
+        boolean park = true, allowed = true, throwNotice;
+        int rearOption = 1, frontOption = 6;
+        final List<String> sent = new ArrayList<String>();
+
+        public boolean park() { return park; }
+        public int seatOption(String seat) { return seat.startsWith("rear") ? rearOption : frontOption; }
+        public void seatStep(String seat, int step) { sent.add(seat + "=" + step); }
+        public void wheelHeat(int on) { sent.add("wheel=" + on); }
+        public void hideStartupNotice() throws Exception {
+            if (throwNotice) throw new IllegalStateException("factory service down");
+            sent.add("notice");
+        }
+        public boolean noticeAllowed() { return allowed; }
+        public void log(String line) {}
+    }
+
+    private static String run(CarCommands c, String cmd, String... args) {
+        return c.run(cmd, args);
+    }
+
+    public static void main(String[] args) throws Exception {
+        // ---- seat & wheel guards: the car's steps (2 off, 3-5 vent, 6-8 heat) ----
+        FakeCar car = new FakeCar();
+        CarCommands c = new CarCommands(car);
+        check("seat_heat driver low -> ok", "ok driver seat heat low", run(c, "seat_heat", "driver", "low"));
+        check("seat_heat driver low -> step 6", "driver=6", car.sent.get(car.sent.size() - 1));
+        run(c, "seat_heat", "driver", "high");
+        check("seat_heat driver high -> step 8", "driver=8", car.sent.get(car.sent.size() - 1));
+        run(c, "seat_heat", "passenger", "medium");
+        check("seat_heat passenger medium -> step 7", "passenger=7", car.sent.get(car.sent.size() - 1));
+        run(c, "seat_heat", "driver", "off");
+        check("seat off -> step 2", "driver=2", car.sent.get(car.sent.size() - 1));
+        run(c, "seat_vent", "driver", "low");
+        check("seat_vent driver low -> step 3", "driver=3", car.sent.get(car.sent.size() - 1));
+        run(c, "seat_vent", "passenger", "high");
+        check("seat_vent passenger high -> step 5", "passenger=5", car.sent.get(car.sent.size() - 1));
+        contains("rear seat medium on a two-level seat refused (engine retries with high)", "two levels",
+                run(c, "seat_heat", "rear_left", "medium"));
+        run(c, "seat_heat", "rear_right", "high");
+        check("rear two-level high -> step 8", "rear_right=8", car.sent.get(car.sent.size() - 1));
+        contains("rear ventilation refused as permanent", "no ventilation", run(c, "seat_vent", "rear_left", "low"));
+        check("ComfortPolicy treats rear vent refusal as permanent", true,
+                ComfortPolicy.isPermanentCommandRefusal(run(c, "seat_vent", "rear_left", "low")));
+        contains("bad seat refused", "refused:", run(c, "seat_heat", "trunk", "low"));
+        contains("bad level refused", "refused:", run(c, "seat_heat", "driver", "max"));
+        check("wheel on", "ok wheel heat on", run(c, "wheel_heat", "on"));
+        check("wheel on -> 1", "wheel=1", car.sent.get(car.sent.size() - 1));
+        run(c, "wheel_heat", "off");
+        check("wheel off -> 0", "wheel=0", car.sent.get(car.sent.size() - 1));
+        contains("unknown command refused as permanent", "unknown command", run(c, "charge_door", "open"));
+
+        // ---- startup notice: owner switch, Park, once per start ----
+        car.allowed = false;
+        contains("notice refused while the owner's switch is off", "hasn't allowed", run(c, "startup_notice", "dismiss"));
+        car.allowed = true;
+        car.park = false;
+        contains("notice refused outside Park", "isn't in P", run(c, "startup_notice", "dismiss"));
+        car.park = true;
+        check("notice dismissed in Park", "ok startup notice dismissed", run(c, "startup_notice", "dismiss"));
+        contains("second dismiss: once per start", "once per start", run(c, "startup_notice", "dismiss"));
+        c.onNewSession();
+        check("after a wake it can dismiss again", "ok startup notice dismissed", run(c, "startup_notice", "dismiss"));
+        c.onNewSession();
+        car.throwNotice = true;
+        contains("a failing factory call is reported, not thrown", "failed:", run(c, "startup_notice", "dismiss"));
+        car.throwNotice = false;
+        check("... and doesn't use up the start", "ok startup notice dismissed", run(c, "startup_notice", "dismiss"));
+        contains("startup_notice with a wrong argument refused", "refused:", run(c, "startup_notice", "show"));
+
+        // ---- wire format ----
+        byte[] req = CarLink.encodeRequest(new String[] { "vehicle-do", "seat_heat", "driver", "low" });
+        String[] back = CarLink.decodeRequest(new ByteArrayInputStream(req));
+        check("request round trip", "vehicle-do|seat_heat|driver|low", join(back));
+        byte[] bad = req.clone();
+        bad[0] = 'X';
+        check("bad magic rejected", null, CarLink.decodeRequest(new ByteArrayInputStream(bad)));
+        check("zero args rejected", null, CarLink.decodeRequest(new ByteArrayInputStream(CarLink.encodeRequest(new String[0]))));
+        ByteArrayOutputStream rep = new ByteArrayOutputStream();
+        CarLink.writeReply(rep, 1, "refused: the car isn't in P °");
+        CarLink.Result r = CarLink.readReply(new ByteArrayInputStream(rep.toByteArray()));
+        check("reply code", 1, r.code);
+        check("reply text (UTF-8)", "refused: the car isn't in P °", r.text);
+        rep.reset();
+        CarLink.writeReply(rep, 0, "");
+        r = CarLink.readReply(new ByteArrayInputStream(rep.toByteArray()));
+        check("empty ok reply", "0:", r.code + ":" + r.text);
+        try {
+            CarLink.ok(r);
+            CarLink.Result refused = new CarLink.Result();
+            refused.code = 1;
+            refused.text = "refused: this seat has two levels (low, high)\n";
+            CarLink.ok(refused);
+            check("ok() throws on refusal", "threw", "returned");
+        } catch (CarLink.CarLinkException e) {
+            check("ok() throws CarLinkException with the daemon's text", "refused: this seat has two levels (low, high)", e.getMessage());
+        }
+
+        // ---- settings ----
+        File dir = new File(System.getProperty("java.io.tmpdir"), "carlink-test-" + System.nanoTime());
+        File f = new File(new File(dir, "sub"), "settings.json");
+        CarSettings s = new CarSettings(f);
+        check("no file: empty settings", "{}", s.get().toString());
+        check("startup notice off by default", false, s.welcomeDismiss());
+        check("default delay", 800, s.welcomeDelayMs());
+        s.save(new JSONObject("{\"welcome_dismiss\":true,\"welcome_delay_ms\":99999,\"heat_low_f\":48}"));
+        check("save creates the folder and file", true, f.isFile());
+        check("tmp file gone after save", false, new File(f.getPath() + ".tmp").exists());
+        CarSettings s2 = new CarSettings(f);
+        check("saved owner switch read back", true, s2.welcomeDismiss());
+        check("delay clamped to 10 s", 10000, s2.welcomeDelayMs());
+        check("other keys kept", 48, s2.get().optInt("heat_low_f"));
+        check("parseConfig sees saved threshold", 48, ComfortEngine.parseConfig(s2.get()).heatLowF);
+        check("ComfortConfig default: notice off", false, ComfortConfig.defaults().welcomeDismiss);
+
+        // ---- dispatch with the real GenFiveCar on a host with no car services ----
+        GenFiveCar real = new GenFiveCar(null, s2);
+        final OccupantSignalProbe.CabinState fakeCabin = new OccupantSignalProbe.CabinState(
+                OccupantSignalProbe.PassengerPresence.fromRaw(2, 2, 1, 1), "28.4", "-2.0", "1",
+                1, 1, 1, 0, false, OccupantSignalProbe.SeatCapabilities.ALL_EQUIPPED, OccupantSignalProbe.TEMP_UNIT_C);
+        final int[] wakes = { 0 };
+        OccupantSignalProbe probe = new OccupantSignalProbe(new OccupantSignalProbe.SignalSource() {
+            public OccupantSignalProbe.PassengerPresence readPassengerPresence() { return fakeCabin.passenger; }
+            public OccupantSignalProbe.CabinState readCabinState() { return fakeCabin; }
+            public int readMobisSleepingFast() { return 0; }
+            public void onWake() { wakes[0]++; }
+        });
+        CarLinkServer srv = new CarLinkServer(real, new CarCommands(real), s2, probe);
+        String[] cs = srv.dispatch(new String[] { "cabin-state" });
+        check("cabin-state code", "0", cs[0]);
+        OccupantSignalProbe.CabinState got = OccupantSignalProbe.CabinState.decode(cs[1]);
+        check("cabin-state carries pushed outside temp F", "28.4", got.outsideTempF);
+        check("cabin-state carries pushed outside temp C", "-2.0", got.outsideTempC);
+        check("cabin-state carries wheel heat", "1", got.wheelHeat);
+        check("cabin-state carries ignition", 1, got.ignOn);
+        check("cabin-state carries passenger", true, got.passenger.occupied);
+        check("cabin-state carries temp unit", OccupantSignalProbe.TEMP_UNIT_C, got.tempUnit);
+        check("occupancy op", true, OccupantSignalProbe.PassengerPresence.decode(
+                srv.dispatch(new String[] { "occupancy" })[1]).occupied);
+        srv.dispatch(new String[] { "wake" });
+        check("wake op reaches the probe", 1, wakes[0]);
+        check("no probe: cabin-state refused, not a crash", "1",
+                new CarLinkServer(real, new CarCommands(real), s2, null).dispatch(new String[] { "cabin-state" })[0]);
+        check("ping", "0:pong", join2(srv.dispatch(new String[] { "ping" })));
+        check("whoami (non-empty, not root)", "0:comfort-reloaded", join2(srv.dispatch(new String[] { "whoami" })));
+        check("readings without the car are '-'", "0:gear.park -\nhv.ready -\nseat_heat.driver -\noutside_temp_f -\n",
+                join2(srv.dispatch(new String[] { "vehicle", "gear.park", "hv.ready", "seat_heat.driver", "outside_temp_f" })));
+        String[] cmd = srv.dispatch(new String[] { "vehicle-do", "seat_heat", "driver", "low" });
+        check("command without the car: code 1", "1", cmd[0]);
+        contains("... reported as failed (transient, engine retries)", "failed:", cmd[1]);
+        check("... which isn't a permanent refusal", false, ComfortPolicy.isPermanentCommandRefusal(cmd[1]));
+        contains("notice without the car: not in P (no Park confirmed)", "isn't in P",
+                srv.dispatch(new String[] { "vehicle-do", "startup_notice", "dismiss" })[1]);
+        check("setting-get", "0:" + s2.get().toString(), join2(srv.dispatch(new String[] { "setting-get" })));
+        check("setting-set", "0:ok", join2(srv.dispatch(new String[] { "setting-set", "{\"welcome_dismiss\":false}" })));
+        check("setting-set replaced the file", false, new CarSettings(f).welcomeDismiss());
+        boolean threw = false;
+        try {
+            srv.dispatch(new String[] { "setting-set", "not json" });
+        } catch (Exception e) {
+            threw = true;
+        }
+        check("setting-set rejects non-JSON", true, threw);
+        check("setting-set kept the old file", false, new CarSettings(f).welcomeDismiss());
+        check("unknown op", "2", srv.dispatch(new String[] { "frobnicate" })[0]);
+
+        f.delete();
+        f.getParentFile().delete();
+        dir.delete();
+        System.out.println(failures == 0 ? "PASS CarLinkTest" : "FAILED " + failures);
+        if (failures != 0) System.exit(1);
+    }
+
+    private static String join(String[] a) {
+        if (a == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < a.length; i++) b.append(i == 0 ? "" : "|").append(a[i]);
+        return b.toString();
+    }
+
+    private static String join2(String[] a) {
+        return a[0] + ":" + a[1];
+    }
+}

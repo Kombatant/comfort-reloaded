@@ -1,6 +1,4 @@
 /out/
 /dist/
-/.cache/
-/.hmgapi-src/
 *.class
 .DS_Store

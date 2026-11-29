@@ -1,0 +1,390 @@
+package io.github.kombatant.comfortreloaded;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.lang.reflect.Method;
+
+/**
+ * Low-overhead startup & QuickBoot STR resume daemon run under app_process as UID 1000 by NEMESIS's
+ * service manager (svc/comfortd.sh, service comfort-reloaded/comfortd). It
+ * serves the Comfort Reloaded app: vehicle readings, the guarded seat / wheel / startup-notice
+ * commands and the owner's settings ({@link CarLinkServer}, {@link CarCommands}, {@link GenFiveCar}).
+ *
+ *  - Launches once sys.boot_completed=1 so zero Dalvik startup work runs during early zygote boot.
+ *  - Suppresses startup_notice dismissal and service wakeups during silent parked wakes
+ *    (Bluelink polls, charge checks, door unlock, or Mobis BlackScreen / AV-PowerOff).
+ *  - Defers starting ComfortService by 12 s on cold boot (or until Wireless AA / CarPlay TCP
+ *    projection is already established) so the projection connect window stays contention-free.
+ *  - Starts ComfortService directly via ActivityManagerNative Binder IPC (0 am shell forks).
+ */
+public final class WelcomeDaemon {
+    private static final String TAG = "ComfortReloaded";
+    private static final File OPENLINK_BT_FILE = new File("/dev/.openlink-bt");
+
+    private static Method getPropMethod;
+    private static Object cachedAm;
+    private static Method cachedStartService;
+    private static int cachedStartServiceArity;
+
+    private static volatile OccupantSignalProbe activeProbe;
+    private static volatile CarLinkServer activeServer;
+    private static boolean welcomeDismiss = false;
+    private static int welcomeDelayMs = 0;
+
+    private static final CarSettings settings = new CarSettings();
+    private static volatile CarCommands commands;
+    private static volatile GenFiveCar car;
+
+    private WelcomeDaemon() {}
+
+    public static void main(String[] args) {
+        initSystemProperties();
+        log("welcome fast-path daemon started");
+
+        while (!"1".equals(getProp("sys.boot_completed"))) {
+            sleepQuietly(50);
+        }
+
+        long bootReadyAtMs = SystemClock.elapsedRealtime();
+        startProbeServer();
+        refreshSettings(true);
+
+        long lastSleepGap = currentSleepGap();
+
+        if (!isSilentWakeNow() && welcomeDismiss) {
+            dismissWithRetry("cold-boot", true);
+            lastSleepGap = currentSleepGap();
+        }
+
+        OccupantSignalProbe p0 = activeProbe;
+        int lastMobisSleeping = p0 == null ? -1 : p0.readMobisSleepingFast();
+        int lastIgnOn = p0 == null ? -1 : p0.readIgnStatusFast();
+        boolean wasSilent = isSilentWakeNow();
+        boolean serviceStartedOnce = false;
+        long lastStartAttemptMs = 0L;
+        long lastSupervisorMs = SystemClock.elapsedRealtime();
+        int mobisTick = 0;
+
+        // Resident QuickBoot STR, wake.sh, Mobis BlackScreen/AV-Off, and ComfortService supervisor
+        while (true) {
+            sleepQuietly(wasSilent ? 1500L : 200L);
+            refreshSettings(false);
+
+            long now = SystemClock.elapsedRealtime();
+            long gap = currentSleepGap();
+            boolean gapWoke = gap - lastSleepGap >= 3000L;
+            lastSleepGap = gap;
+
+            boolean mobisWoke = false;
+            boolean ignWoke = false;
+            boolean silentCleared = false;
+            mobisTick++;
+            if (wasSilent || gapWoke || mobisTick >= 7) {
+                mobisTick = 0;
+                OccupantSignalProbe p = activeProbe;
+                int ms = p == null ? -1 : p.readMobisSleepingFast();
+                int ign = p == null ? -1 : p.readIgnStatusFast();
+                int pwr = p == null ? -1 : p.readPowerStatusFast();
+                boolean silentNow = ComfortPolicy.isSilentParkedStandby(
+                        OPENLINK_BT_FILE.isFile(), pwr, ms, ign);
+
+                if (ms == 0 || ms == 1) {
+                    if (lastMobisSleeping == 1 && ms == 0) {
+                        mobisWoke = true;
+                    } else if (lastMobisSleeping == 0 && ms == 1 && ign != 1 && p != null) {
+                        p.onWake();
+                    }
+                    lastMobisSleeping = ms;
+                }
+                if (ign == 0 || ign == 1) {
+                    if (lastIgnOn == 0 && ign == 1) {
+                        ignWoke = true;
+                    }
+                    lastIgnOn = ign;
+                }
+                if (wasSilent && !silentNow) {
+                    silentCleared = true;
+                }
+                wasSilent = silentNow;
+            }
+
+            if (wasSilent) {
+                continue;
+            }
+
+            if (gapWoke || mobisWoke || silentCleared) {
+                CarCommands cmds = commands;
+                if (cmds != null) cmds.onNewSession();
+                OccupantSignalProbe p = activeProbe;
+                if (p != null) {
+                    p.onWake();
+                }
+                if (startComfortServiceDirect(ComfortService.ACTION_MOBIS_SCREEN_ON)) {
+                    serviceStartedOnce = true;
+                    lastStartAttemptMs = now;
+                    lastSupervisorMs = now;
+                }
+                if (welcomeDismiss) {
+                    String trigger = gapWoke ? "quickboot-gap"
+                            : (mobisWoke ? "mobis-wake" : "standby-wake");
+                    dismissWithRetry(trigger, false);
+                    lastSleepGap = currentSleepGap();
+                    if (p != null) {
+                        int msAfter = p.readMobisSleepingFast();
+                        int ignAfter = p.readIgnStatusFast();
+                        int pwrAfter = p.readPowerStatusFast();
+                        if (msAfter == 0 || msAfter == 1) lastMobisSleeping = msAfter;
+                        if (ignAfter == 0 || ignAfter == 1) lastIgnOn = ignAfter;
+                        wasSilent = ComfortPolicy.isSilentParkedStandby(
+                                OPENLINK_BT_FILE.isFile(), pwrAfter, msAfter, ignAfter);
+                    }
+                }
+                continue;
+            }
+
+            if (ignWoke) {
+                CarCommands cmds = commands;
+                if (cmds != null) cmds.onNewSession();
+                OccupantSignalProbe p = activeProbe;
+                if (p != null) {
+                    p.onWake();
+                }
+                if (startComfortServiceDirect(ComfortService.ACTION_MOBIS_SCREEN_ON)) {
+                    serviceStartedOnce = true;
+                    lastStartAttemptMs = now;
+                    lastSupervisorMs = now;
+                }
+                continue;
+            }
+
+            if (!serviceStartedOnce) {
+                if (now - lastStartAttemptMs >= 3000L
+                        && ComfortPolicy.isColdBootRunwayReady(
+                                now,
+                                bootReadyAtMs,
+                                ComfortPolicy.COLD_BOOT_RUNWAY_MS,
+                                ComfortPolicy.isProjectionTcpConnected(),
+                                false)) {
+                    lastStartAttemptMs = now;
+                    if (startComfortServiceDirect(ComfortService.ACTION_ENSURE_RUNNING)) {
+                        serviceStartedOnce = true;
+                        lastSupervisorMs = now;
+                        log("started ComfortService via Binder after cold-boot runway");
+                    }
+                }
+            } else if (now - lastSupervisorMs >= 60000L) {
+                lastSupervisorMs = now;
+                CarLinkServer srv = activeServer;
+                if (srv == null || srv.msSinceLastClient() > 45000L) {
+                    startComfortServiceDirect(ComfortService.ACTION_ENSURE_RUNNING);
+                }
+            }
+        }
+    }
+
+    private static boolean isSilentWakeNow() {
+        OccupantSignalProbe p = activeProbe;
+        int pwr = p == null ? -1 : p.readPowerStatusFast();
+        int ms = p == null ? -1 : p.readMobisSleepingFast();
+        int ign = p == null ? -1 : p.readIgnStatusFast();
+        return ComfortPolicy.isSilentParkedStandby(OPENLINK_BT_FILE.isFile(), pwr, ms, ign);
+    }
+
+    private static void dismissWithRetry(String trigger, boolean coldBoot) {
+        int delay = welcomeDelayMs;
+        if (coldBoot && delay < 1500) {
+            // Wait briefly after sys.boot_completed=1 so the OEM consent screen is subscribed.
+            delay = 1500;
+        }
+        if (delay > 0) {
+            sleepQuietly(delay);
+        }
+        int maxAttempts = coldBoot ? 50 : 36;
+        long retryMs = coldBoot ? 500L : 250L;
+        int confirmedOutOfPark = 0;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            refreshSettings(false);
+            if (isSilentWakeNow()) {
+                log("welcome fast-path (" + trigger + "): skipped (silent standby)");
+                return;
+            }
+            CarCommands cmds = commands;
+            GenFiveCar c = car;
+            if (cmds == null || c == null) {
+                sleepQuietly(retryMs);
+                continue;
+            }
+            String res = cmds.run("startup_notice", new String[] { "dismiss" });
+            if (res.startsWith("ok")) {
+                log("welcome fast-path (" + trigger + ", attempt " + attempt + ") -> " + res);
+                return;
+            }
+            if (res.contains("once per start") || res.contains("hasn't allowed")) {
+                log("welcome fast-path (" + trigger + "): " + res);
+                return;
+            }
+            if (res.contains("isn't in P")) {
+                java.util.Map<String, String> v = new java.util.HashMap<String, String>();
+                v.put("gear.park", c.read("gear.park"));
+                v.put("hv.ready", c.read("hv.ready"));
+                if (ComfortPolicy.isConfirmedOutOfPark(v)) {
+                    confirmedOutOfPark++;
+                    if (confirmedOutOfPark >= 3) {
+                        log("welcome fast-path (" + trigger + "): " + res);
+                        return;
+                    }
+                } else {
+                    confirmedOutOfPark = 0;
+                }
+            }
+            sleepQuietly(retryMs);
+        }
+        log("welcome fast-path (" + trigger + "): timed out waiting for vehicle hub / Park");
+    }
+
+    private static boolean startComfortServiceDirect(String action) {
+        if (!"1".equals(getProp("sys.boot_completed"))) {
+            return false;
+        }
+        try {
+            Intent svc = new Intent(action);
+            svc.setComponent(new ComponentName(CarLink.APP_PACKAGE, "io.github.kombatant.comfortreloaded.ComfortService"));
+            Object am = cachedAm;
+            Method m = cachedStartService;
+            int arity = cachedStartServiceArity;
+            if (am == null || m == null) {
+                Class<?> amn = Class.forName("android.app.ActivityManagerNative");
+                am = amn.getMethod("getDefault").invoke(null);
+                if (am != null) {
+                    Method[] methods = am.getClass().getMethods();
+                    for (int i = 0; i < methods.length; i++) {
+                        Method cand = methods[i];
+                        if (!"startService".equals(cand.getName())) continue;
+                        int len = cand.getParameterTypes().length;
+                        if (len == 4 || len == 5 || len == 3) {
+                            m = cand;
+                            arity = len;
+                            break;
+                        }
+                    }
+                }
+                if (am != null && m != null) {
+                    cachedAm = am;
+                    cachedStartService = m;
+                    cachedStartServiceArity = arity;
+                }
+            }
+            if (am != null && m != null) {
+                Object comp;
+                if (arity == 4) {
+                    comp = m.invoke(am, null, svc, null, Integer.valueOf(0));
+                } else if (arity == 5) {
+                    comp = m.invoke(am, null, svc, null, "android", Integer.valueOf(0));
+                } else {
+                    comp = m.invoke(am, null, svc, null);
+                }
+                return comp != null;
+            }
+        } catch (Throwable ignored) {
+            cachedAm = null;
+            cachedStartService = null;
+        }
+        // Fallback only if ActivityManagerNative reflection was unavailable on this firmware
+        try {
+            Process p = new ProcessBuilder(
+                    "/system/bin/am", "startservice", "--user", "0",
+                    "-a", action,
+                    "-n", CarLink.APP_PACKAGE + "/io.github.kombatant.comfortreloaded.ComfortService")
+                    .redirectErrorStream(true)
+                    .start();
+            return p.waitFor() == 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void startProbeServer() {
+        CabinPushBridge bridge = new CabinPushBridge();
+        OccupantSignalProbe probe = new OccupantSignalProbe(
+                new OccupantSignalProbe.ReflectionGen5wSignalSource(bridge));
+        activeProbe = probe;
+        GenFiveCar c = new GenFiveCar(bridge, settings);
+        CarCommands cmds = new CarCommands(c);
+        car = c;
+        commands = cmds;
+        try {
+            CarLinkServer srv = new CarLinkServer(c, cmds, settings, probe);
+            srv.start();
+            activeServer = srv;
+            log("car link listening on @" + CarLink.SOCKET_NAME);
+            final OccupantSignalProbe p = probe;
+            Thread diag = new Thread("ComfortCabinDiag") {
+                @Override
+                public void run() {
+                    for (int i = 0; i < 3; i++) {   // the pushed values can take a few seconds after registering
+                        SystemClock.sleep(8000L);
+                        try {
+                            log("cabin check " + (i + 1) + ": " + p.readCabinState().summary());
+                        } catch (Throwable t) {
+                            log("cabin check failed: " + t);
+                        }
+                    }
+                }
+            };
+            diag.setDaemon(true);
+            diag.start();
+        } catch (Throwable t) {
+            log("car link unavailable: " + t);
+        }
+    }
+
+    private static void refreshSettings(boolean force) {
+        // CarSettings re-reads the file only when it changed, so this is cheap on every tick
+        welcomeDismiss = settings.welcomeDismiss();
+        welcomeDelayMs = settings.welcomeDelayMs();
+    }
+
+    private static long currentSleepGap() {
+        return SystemClock.elapsedRealtime() - SystemClock.uptimeMillis();
+    }
+
+    private static void initSystemProperties() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            getPropMethod = sp.getMethod("get", String.class);
+        } catch (Throwable ignored) {}
+    }
+
+    private static String getProp(String key) {
+        if (getPropMethod != null) {
+            try {
+                Object v = getPropMethod.invoke(null, key);
+                return v == null ? "" : String.valueOf(v).trim();
+            } catch (Throwable ignored) {}
+        }
+        return "";
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    static void log(String msg) {
+        String line = "[comfort-reloaded] " + new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+                .format(new java.util.Date()) + " " + msg;
+        System.out.println(line);
+        try {
+            Log.i(TAG, line);
+        } catch (Throwable ignored) {}
+    }
+}

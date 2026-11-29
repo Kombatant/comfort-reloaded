@@ -1,32 +1,32 @@
 name: Car Compatibility / Bug Report
-description: Report how Comfort & Startup works on your Gen5W vehicle or report an issue
+description: Report how Comfort Reloaded works on your Gen5W vehicle, or report a problem
 title: "[Car Report] "
 body:
   - type: input
     id: car
     attributes:
-      label: Vehicle Year, Make, Model & Trim
-      placeholder: "2024 Hyundai Ioniq 5 Limited (US)"
+      label: Vehicle year, make, model and trim
+      placeholder: "2024 Kia EV6 GT-Line (CA)"
     validations:
       required: true
   - type: input
     id: firmware
     attributes:
-      label: Infotainment Software Version
-      placeholder: "NEEV23.USA.0000.V016.010.260903"
+      label: Infotainment software version
+      placeholder: "CVEV23.CAN.0000.V016.010.260903"
     validations:
       required: true
   - type: input
     id: versions
     attributes:
-      label: Comfort & HMG-API Versions
-      placeholder: "Comfort 1.1.1, HMG-API 1.1.0-rc.3"
+      label: Comfort Reloaded and NEMESIS versions
+      placeholder: "Comfort Reloaded 0.3.0, NEMESIS 1.17.2"
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
-      label: What Worked / What Happened
-      description: Share which features you tested (startup notice dismissal, seat heat, seat ventilation, steering wheel heat) and attach or paste the Comfort log from the HMG-API app if reporting a bug.
+      label: What worked / what happened
+      description: Which features you tried (startup notice, seat heat, seat ventilation, wheel heat, follow outside temperature). For a problem, paste the comfort-reloaded/comfortd log from NEMESIS Manager → Logs.
     validations:
       required: true
