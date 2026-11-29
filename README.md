@@ -1,10 +1,10 @@
 # Comfort Reloaded (`comfort-reloaded`)
 
 Automatic seat and steering-wheel comfort, and startup-notice dismissal, for **Hyundai, Kia and Genesis Gen5W**
-widescreen head units running **NEMESIS**. A ccNC-style screen lives on the car's `1920×720` display.
+widescreen head units running **NEMESIS**. 
 
 Comfort Reloaded is a fork of **[Comfort & Startup](https://github.com/lemoyneiv/hmgapi-comfort)** by lemoyneiv,
-reworked to run on NEMESIS alone. It doesn't use or support HMG-API anymore.
+reworked to run on NEMESIS alone and with an interface that follows a ccNC-style design for the app, instead of the original's Material 3 design. It doesn't use or support HMG-API anymore.
 
 **Consider this an early alpha release, use at your own risk!**
 
