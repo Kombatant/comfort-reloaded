@@ -4,7 +4,9 @@ Automatic seat and steering-wheel comfort, and startup-notice dismissal, for **H
 widescreen head units running **NEMESIS**. A ccNC-style screen lives on the car's `1920×720` display.
 
 Comfort Reloaded is a fork of **[Comfort & Startup](https://github.com/lemoyneiv/hmgapi-comfort)** by lemoyneiv,
-reworked to run on NEMESIS alone. It doesn't use or support HMG-API.
+reworked to run on NEMESIS alone. It doesn't use or support HMG-API anymore.
+
+**Consider this an early alpha release, use at your own risk!**
 
 ---
 
@@ -49,60 +51,7 @@ reworked to run on NEMESIS alone. It doesn't use or support HMG-API.
 4. Open it from **NEMESIS Manager → My Packages → Comfort Reloaded → Launch** (or from the app list).
 
 NEMESIS won't install Comfort Reloaded next to packages that also drive the seats or the startup notice:
-`hmgapi.hmgapi-comfort`, `coldstart.heat`, `local.hkmc.factory82` and the earlier test build `nemesis_comfort`.
-Uninstall those first. Settings from `nemesis_comfort` are carried over.
-
-### Check it works
-
-1. **NEMESIS Manager → Services:** `comfort-reloaded/comfortd` is running.
-2. Open Comfort Reloaded: the Overview shows the outside temperature and **Service connected**.
-3. With the car on and in Park, tap **Run Now** on the Overview.
-
-The daemon's log is in **NEMESIS Manager → Logs** (`comfort-reloaded/comfortd`), or on the unit at
-`/data/nemesis/logs/comfort-reloaded/comfortd.log`. Every command and the car's answer is logged there.
-
-## How it works
-
-- **`comfortd`** is a NEMESIS service (`uid=system`) that runs `WelcomeDaemon` from the APK with `app_process`.
-  It handles the startup-notice fast path, and reads and drives the car's own services by name: `USMManager`
-  seat steps, `VRManager` wheel heat, `IMicomFactoryService` for the notice, BCM / SYS / HEV / HSCAN for
-  readings, and DATC / BCM push listeners for outside temperature and wheel state. The full list is at the
-  top of `GenFiveCar.java`.
-- **The app** (`io.github.kombatant.comfortreloaded`) runs the climate logic and the screen. It talks to the
-  daemon over a private abstract Unix socket (`@comfort-reloaded.carlink`). Only the app, system and root may
-  connect.
-- **Settings** are kept by the daemon in `/data/nemesis/userdata/comfort-reloaded/settings.json`, so they
-  survive package updates. NEMESIS **Wipe** removes them.
-- **Command guards:** only the levels a seat has, rear seats have no ventilation, and the startup notice only
-  in Park, once per start, and only when its setting is on.
-
-## Build
-
-On Ubuntu 24.04:
-
-```sh
-sudo apt-get install aapt dalvik-exchange android-sdk-platform-23 apksigner zipalign mksh libandroid-json-java zip
-./build.sh
-```
-
-This runs the host tests, then writes:
-
-| Output | What it is |
-|---|---|
-| `dist/usb/NEMESIS.data` + `dist/usb/comfort-reloaded-<version>.zip` | the two files for a USB stick |
-| `dist/comfort-reloaded-<version>.zip` | the NEMESIS package (for the Package Store or `nemesis install`) |
-| `dist/SHA256SUMS` | checksums |
-
-The APK is signed with `~/.comfort-reloaded/app.p12`, which is created on the first build. Set `COMFORT_KEY`,
-`COMFORT_KEY_PASS` and `COMFORT_KEY_ALIAS` to use your own key.
-
-## Releases
-
-Push a tag that matches `package-version` in `pkg/NEMESIS.data` (for example `v0.3.0`). The **Release**
-workflow builds, tests and publishes the files above. To sign with a fixed key, add the repository secrets
-`APP_KEY_P12` (the base64-encoded PKCS#12 file), `APP_KEY_PASS` and, optionally, `APP_KEY_ALIAS`. Without
-them each release gets a fresh key; that's fine on NEMESIS, which removes the old version before installing
-the new one.
+`hmgapi.hmgapi-comfort`, `coldstart.heat`, `local.hkmc.factory82` must be uninstalled first.
 
 ## Credits and license
 
@@ -110,7 +59,7 @@ the new one.
   logic and screen. AGPL-3.0.
 - **[Open-HMG/HMG-API](https://github.com/Open-HMG/HMG-API)**: the command guards and the stock-method map
   that `CarCommands` and `GenFiveCar` are ported from. AGPL-3.0.
-- **[ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w)** by Jacob Pantuso: the ccNC look (theme table,
+- **[ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w)** by Jacob Pantuso: the awesome ccNC look (theme table,
   background, top bar, switch). MIT.
 - **[NEMESIS](https://github.com/xwtk/hmg_nemesis)**: the package format and service manager, and
   `tools/make_nemesis_package.py`. AGPL-3.0.

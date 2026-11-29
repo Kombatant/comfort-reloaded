@@ -2,3 +2,5 @@
 /dist/
 *.class
 .DS_Store
+CLAUDE.md
+.gitignore
