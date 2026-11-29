@@ -8,6 +8,10 @@ reworked to run on NEMESIS alone. It doesn't use or support HMG-API anymore.
 
 **Consider this an early alpha release, use at your own risk!**
 
+![Overview: outside temperature, car status, and the heat level of each seat and the steering wheel](docs/screenshots/overview.png)
+
+![Seats & Wheel: automatic climate, follow outside temperature, steering wheel heat and seat ventilation switches](docs/screenshots/seats-and-wheel.png)
+
 ---
 
 ## Features
