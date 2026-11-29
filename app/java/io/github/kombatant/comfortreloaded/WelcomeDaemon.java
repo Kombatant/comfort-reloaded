@@ -3,7 +3,6 @@ package io.github.kombatant.comfortreloaded;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.SystemClock;
-import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -23,7 +22,6 @@ import java.lang.reflect.Method;
  *  - Starts ComfortService directly via ActivityManagerNative Binder IPC (0 am shell forks).
  */
 public final class WelcomeDaemon {
-    private static final String TAG = "ComfortReloaded";
     private static final File OPENLINK_BT_FILE = new File("/dev/.openlink-bt");
 
     private static Method getPropMethod;
@@ -296,16 +294,47 @@ public final class WelcomeDaemon {
             cachedStartService = null;
         }
         // Fallback only if ActivityManagerNative reflection was unavailable on this firmware
+        Process p = null;
         try {
-            Process p = new ProcessBuilder(
+            p = new ProcessBuilder(
                     "/system/bin/am", "startservice", "--user", "0",
                     "-a", action,
                     "-n", CarLink.APP_PACKAGE + "/io.github.kombatant.comfortreloaded.ComfortService")
                     .redirectErrorStream(true)
                     .start();
+            closeQuietly(p.getOutputStream());
+            drainAndClose(p.getInputStream());   // am's output; an unread full pipe would block it
             return p.waitFor() == 0;
         } catch (Throwable ignored) {
             return false;
+        } finally {
+            // the pipes are file descriptors: release them now rather than at some later GC
+            if (p != null) {
+                closeQuietly(p.getInputStream());
+                closeQuietly(p.getErrorStream());
+                closeQuietly(p.getOutputStream());
+                p.destroy();
+            }
+        }
+    }
+
+    private static void drainAndClose(java.io.InputStream in) {
+        try {
+            byte[] buf = new byte[512];
+            while (in.read(buf) >= 0) {
+                // discard
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static void closeQuietly(java.io.Closeable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -380,11 +409,6 @@ public final class WelcomeDaemon {
     }
 
     static void log(String msg) {
-        String line = "[comfort-reloaded] " + new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
-                .format(new java.util.Date()) + " " + msg;
-        System.out.println(line);
-        try {
-            Log.i(TAG, line);
-        } catch (Throwable ignored) {}
+        DaemonLog.log(msg);
     }
 }

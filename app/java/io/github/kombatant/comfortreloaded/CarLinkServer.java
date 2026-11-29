@@ -59,15 +59,48 @@ final class CarLinkServer {
         t.start();
     }
 
+    /** a stuck accept() (e.g. out of file descriptors) is not retried forever: after this, the daemon exits */
+    static final long ACCEPT_GIVE_UP_MS = 30000L;
+    /** while accept() keeps failing, log the 1st failure and then every Nth */
+    static final int ACCEPT_LOG_EVERY = 60;
+
+    /** whether to log failure number {@code failures} (1-based) */
+    static boolean logAcceptFailure(int failures) {
+        return failures == 1 || failures % ACCEPT_LOG_EVERY == 0;
+    }
+
+    /** whether accept() has failed long enough that only a restart will help */
+    static boolean giveUpOnAccept(int failures, long msFailing) {
+        return failures >= 2 && msFailing >= ACCEPT_GIVE_UP_MS;
+    }
+
     private void acceptLoop() {
+        int failures = 0;
+        long failingSince = 0L;
         while (true) {
             final LocalSocket s;
             try {
                 s = server.accept();
             } catch (Throwable t) {
-                WelcomeDaemon.log("carlink accept failed: " + t);
+                long now = SystemClock.elapsedRealtime();
+                if (failures == 0) failingSince = now;
+                failures++;
+                if (logAcceptFailure(failures)) {
+                    WelcomeDaemon.log("carlink accept failed (" + failures + "x): " + t);
+                }
+                if (giveUpOnAccept(failures, now - failingSince)) {
+                    // the process can't recover by itself (a leaked descriptor stays leaked); NEMESIS runs
+                    // comfortd with mode=restart, so exiting brings the car link back
+                    WelcomeDaemon.log("carlink: accept failing for " + (now - failingSince) / 1000
+                            + " s, exiting so NEMESIS restarts comfortd");
+                    System.exit(1);
+                }
                 SystemClock.sleep(1000);
                 continue;
+            }
+            if (failures > 0) {
+                WelcomeDaemon.log("carlink accept recovered after " + failures + " failures");
+                failures = 0;
             }
             if (clients.incrementAndGet() > MAX_CLIENTS) {
                 clients.decrementAndGet();

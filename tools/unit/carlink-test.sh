@@ -12,6 +12,7 @@ javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -cp "$JSON_JAR:$ANDROI
     "$J"/CarLink.java "$J"/CarCommands.java "$J"/CarSettings.java "$J"/CarLinkServer.java "$J"/GenFiveCar.java \
     "$J"/ComfortPolicy.java "$J"/ComfortConfig.java "$J"/OccupantSignalProbe.java "$J"/WelcomeDaemon.java \
     "$J"/ComfortEngine.java "$J"/CabinPushBridge.java "$J"/ComfortService.java "$J"/TempFollower.java \
+    "$J"/HcanJar.java "$J"/DaemonLog.java \
     "$HERE/CarLinkTest.java" "$HERE/TempFollowerTest.java"
 java -cp "$T:$JSON_JAR:$ANDROID_JAR" io.github.kombatant.comfortreloaded.CarLinkTest
 java -cp "$T:$JSON_JAR:$ANDROID_JAR" io.github.kombatant.comfortreloaded.TempFollowerTest

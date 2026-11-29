@@ -197,6 +197,54 @@ public final class CarLinkTest {
         f.delete();
         f.getParentFile().delete();
         dir.delete();
+
+        // ---- HcanJar: one loader per process (a loader per lookup leaked fds: "Too many open files") ----
+        File jar = File.createTempFile("hcan", ".jar");
+        final int[] made = { 0 };
+        HcanJar.resetForTest();
+        HcanJar.path = jar.getPath();
+        HcanJar.factory = new HcanJar.Factory() {
+            public ClassLoader create(String path, ClassLoader parent) {
+                made[0]++;
+                return new ClassLoader(parent) {};
+            }
+        };
+        ClassLoader first = HcanJar.loader();
+        boolean same = true;
+        for (int i = 0; i < 500; i++) same &= HcanJar.loader() == first;
+        check("hcan loader made once", 1, made[0]);
+        check("hcan loader reused", true, same);
+        check("hcan loader is the jar's", false, first == HcanJar.class.getClassLoader());
+        HcanJar.resetForTest();
+        HcanJar.path = jar.getPath();
+        HcanJar.factory = new HcanJar.Factory() {
+            public ClassLoader create(String path, ClassLoader parent) throws Exception {
+                made[0]++;
+                throw new java.io.IOException("Too many open files");
+            }
+        };
+        made[0] = 0;
+        ClassLoader fallback = HcanJar.loader();
+        for (int i = 0; i < 500; i++) HcanJar.loader();
+        check("failed hcan loader not retried", 1, made[0]);
+        check("failed hcan loader falls back to the apk's", HcanJar.class.getClassLoader(), fallback);
+        HcanJar.resetForTest();
+        jar.delete();
+        HcanJar.path = jar.getPath();
+        made[0] = 0;
+        check("missing hcan jar -> apk loader", HcanJar.class.getClassLoader(), HcanJar.loader());
+        check("missing hcan jar -> no loader made", 0, made[0]);
+        HcanJar.resetForTest();
+
+        // ---- accept loop: quiet logging, and give up so NEMESIS restarts comfortd ----
+        check("accept log 1st failure", true, CarLinkServer.logAcceptFailure(1));
+        check("accept log skips 2nd", false, CarLinkServer.logAcceptFailure(2));
+        check("accept log every 60th", true, CarLinkServer.logAcceptFailure(60));
+        check("accept log skips 61st", false, CarLinkServer.logAcceptFailure(61));
+        check("accept: one failure isn't fatal", false, CarLinkServer.giveUpOnAccept(1, 60000L));
+        check("accept: brief failures aren't fatal", false, CarLinkServer.giveUpOnAccept(20, 29000L));
+        check("accept: 30 s of failures -> restart", true, CarLinkServer.giveUpOnAccept(31, 30000L));
+
         System.out.println(failures == 0 ? "PASS CarLinkTest" : "FAILED " + failures);
         if (failures != 0) System.exit(1);
     }

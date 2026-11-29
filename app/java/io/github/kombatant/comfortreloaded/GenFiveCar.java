@@ -1,6 +1,5 @@
 package io.github.kombatant.comfortreloaded;
 
-import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -21,13 +20,10 @@ import java.util.Map;
  *   outside temp, wheel heat state: pushed by DATC / BCM listeners ({@link CabinPushBridge})
  */
 final class GenFiveCar implements CarCommands.Car {
-    private static final String HCAN_JAR = "/system/framework/com.hkmc.ext.hcan.jar";
-
     private final OccupantSignalProbe.PushTelemetrySource push;
     private final CarSettings settings;
     private final Map<String, Object> services = new HashMap<String, Object>();
     private final Map<String, Method> methods = new HashMap<String, Method>();
-    private ClassLoader hcanLoader;
     private int evReadyFlag = Integer.MIN_VALUE;
     private volatile int noticeGen;
 
@@ -84,15 +80,8 @@ final class GenFiveCar implements CarCommands.Car {
         return stub.getMethod("asInterface", ib).invoke(null, binder);
     }
 
-    private synchronized ClassLoader hcanLoader() throws Exception {
-        if (hcanLoader == null) {
-            ClassLoader base = GenFiveCar.class.getClassLoader();
-            hcanLoader = new File(HCAN_JAR).isFile()
-                    ? (ClassLoader) Class.forName("dalvik.system.PathClassLoader")
-                            .getConstructor(String.class, ClassLoader.class).newInstance(HCAN_JAR, base)
-                    : base;
-        }
-        return hcanLoader;
+    private static ClassLoader hcanLoader() {
+        return HcanJar.loader();   // one per process: see HcanJar
     }
 
     /** calls a method by name; a service that died is looked up again next time */

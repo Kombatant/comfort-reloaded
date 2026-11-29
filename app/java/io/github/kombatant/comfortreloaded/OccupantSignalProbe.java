@@ -4,7 +4,6 @@ import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -670,8 +669,6 @@ public final class OccupantSignalProbe {
 
     static final class ReflectionGen5wSignalSource implements StandbySignalSource {
 
-        private static final String HCAN_JAR = "/system/framework/com.hkmc.ext.hcan.jar";
-
         private final PushTelemetrySource pushSource;
         private boolean pushAwake = true;
 
@@ -682,6 +679,7 @@ public final class OccupantSignalProbe {
         private boolean initialized;
         private boolean coreServicesReady;
         private long lastInitAttemptMs;
+        private boolean coreMissingLogged;
 
         private BoundGetter bgHscanOccupancy;
         private BoundGetter bgSysClassStatus;
@@ -959,20 +957,19 @@ public final class OccupantSignalProbe {
 
                 // 2. HSCAN (front-passenger occupancy, buckle status & FATC temperature unit)
                 BoundService hscan = null;
-                ClassLoader hcanLoader = ReflectionGen5wSignalSource.class.getClassLoader();
+                Throwable hscanError = null;
+                // the shared loader: this runs again every 5 s while HSCAN is missing, and a new
+                // PathClassLoader per pass leaked file descriptors until the car link died
+                ClassLoader hcanLoader = HcanJar.loader();
                 try {
-                    File jar = new File(HCAN_JAR);
-                    if (jar.isFile()) {
-                        Class<?> pcl = Class.forName("dalvik.system.PathClassLoader");
-                        hcanLoader = (ClassLoader) pcl.getConstructor(String.class, ClassLoader.class)
-                                .newInstance(HCAN_JAR, hcanLoader);
-                    }
                     Class<?> adapter = Class.forName(
                             "com.hkmc.telematics.hscan.tm_interface.TM_HSCANAdapter", true, hcanLoader);
                     hscan = bindKnownService(getService, ibinderClass, adapter,
                             "TM_HSCAN_SERVICE", "tm_hscan_service",
                             "com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService", hcanLoader);
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    hscanError = t;
+                }
                 bgHscanOccupancy = bindGetter(hscan, "getOccupancy");
                 bgAsstBelt = bindGetter(hscan, "getAsstStBltSwSta");
                 bgPassStOcc = bindGetter(hscan, "getPassStOccSta");
@@ -1013,6 +1010,14 @@ public final class OccupantSignalProbe {
 
                 standbyServicesReady = (bcm != null && power != null);
                 coreServicesReady = (bcm != null && hscan != null);
+                if (!coreServicesReady && !coreMissingLogged) {
+                    coreMissingLogged = true;   // once: this retries every 5 s
+                    DaemonLog.log("cabin probe: " + (bcm == null ? "BCM " : "") + (hscan == null ? "HSCAN " : "")
+                            + "not bound, retrying every 5 s" + (hscanError == null ? "" : " (" + hscanError + ")"));
+                } else if (coreServicesReady && coreMissingLogged) {
+                    coreMissingLogged = false;
+                    DaemonLog.log("cabin probe: BCM and HSCAN bound");
+                }
             } catch (Throwable ignored) {
             }
         }

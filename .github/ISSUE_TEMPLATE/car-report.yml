@@ -20,7 +20,7 @@ body:
     id: versions
     attributes:
       label: Comfort Reloaded and NEMESIS versions
-      placeholder: "Comfort Reloaded 0.3.0, NEMESIS 1.17.2"
+      placeholder: "Comfort Reloaded 0.3.1, NEMESIS 1.17.2"
     validations:
       required: true
   - type: textarea

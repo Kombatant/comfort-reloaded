@@ -10,5 +10,7 @@ javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -cp "$JSON_JAR:$ANDROI
     "$MOD/app/java/io/github/kombatant/comfortreloaded/ComfortPolicy.java" \
     "$MOD/app/java/io/github/kombatant/comfortreloaded/OccupantSignalProbe.java" \
     "$MOD/app/java/io/github/kombatant/comfortreloaded/CarLink.java" \
+    "$MOD/app/java/io/github/kombatant/comfortreloaded/HcanJar.java" \
+    "$MOD/app/java/io/github/kombatant/comfortreloaded/DaemonLog.java" \
     "$HERE/ComfortPolicyTest.java"
 java -cp "$T:$JSON_JAR:$ANDROID_JAR" io.github.kombatant.comfortreloaded.ComfortPolicyTest
