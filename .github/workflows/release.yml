@@ -51,10 +51,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          **Install from USB:** copy \`NEMESIS.data\` and \`comfort-reloaded.zip\` to the root of a FAT32/exFAT stick (don't unzip), plug it in with Android up, and accept the prompt.
+          **Install from USB:** copy \`NEMESIS.data\` and \`comfort-reloaded-$VERSION.zip\` to the root of a FAT32/exFAT stick (don't unzip), plug it in with Android up, and accept the prompt.
 
-          \`comfort-reloaded-$VERSION.zip\` is the same package for the NEMESIS Package Store or \`nemesis install\`.
+          The same \`comfort-reloaded-$VERSION.zip\` also works for the NEMESIS Package Store or \`nemesis install\`.
           NOTES
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Comfort Reloaded $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            dist/usb/NEMESIS.data dist/usb/comfort-reloaded.zip "dist/comfort-reloaded-$VERSION.zip" dist/SHA256SUMS
+            dist/usb/NEMESIS.data "dist/comfort-reloaded-$VERSION.zip" dist/SHA256SUMS

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the Comfort Reloaded NEMESIS package:
 #   dist/comfort-reloaded-<ver>.zip         NEMESIS package (Package Store upload, or `nemesis install`)
-#   dist/comfort-reloaded-<ver>-usb.zip     unzip to the root of a FAT32/exFAT stick: NEMESIS.data + packages/
+#   dist/usb/                               NEMESIS.data + comfort-reloaded-<ver>.zip for a USB stick's root
 #   dist/SHA256SUMS
 # Needs: JDK (javac --release 8), android.jar (any platform >= 19; code uses API 19 only),
 # aapt, dx (dalvik-exchange) or d8, zipalign, apksigner, python3, mksh (script syntax check).
@@ -64,7 +64,7 @@ python3 -I tools/make_nemesis_package.py "$W/pkg" -o "$PKG"
 
 echo "== 5. USB stick (copy both files in dist/usb/ to the stick's root) =="
 mkdir -p dist/usb
-cp "$PKG" "dist/usb/$ID.zip"
-printf '[nemesis]\nversion=1.1\ntype=install\npath=%s.zip\n' "$ID" > dist/usb/NEMESIS.data
+cp "$PKG" "dist/usb/$ID-$VER.zip"
+printf '[nemesis]\nversion=1.1\ntype=install\npath=%s-%s.zip\n' "$ID" "$VER" > dist/usb/NEMESIS.data
 (cd dist && sha256sum *.zip usb/* > SHA256SUMS)
 cat dist/SHA256SUMS

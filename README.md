@@ -41,10 +41,10 @@ reworked to run on NEMESIS alone. It doesn't use or support HMG-API.
 
 ## Install
 
-1. Download `NEMESIS.data` and `comfort-reloaded.zip` from the
+1. Download `NEMESIS.data` and `comfort-reloaded-<version>.zip` from the
    [latest release](https://github.com/Kombatant/comfort-reloaded/releases).
 2. Copy **both** files, as they are, to the root of an empty FAT32 or exFAT USB stick. Don't unzip
-   `comfort-reloaded.zip`.
+   `comfort-reloaded-<version>.zip`, and don't rename it: `NEMESIS.data` points to it by name.
 3. With Android up, plug the stick in and accept the install prompt. Remove the stick once it's queued.
 4. Open it from **NEMESIS Manager → My Packages → Comfort Reloaded → Launch** (or from the app list).
 
@@ -89,7 +89,7 @@ This runs the host tests, then writes:
 
 | Output | What it is |
 |---|---|
-| `dist/usb/NEMESIS.data` + `dist/usb/comfort-reloaded.zip` | the two files for a USB stick |
+| `dist/usb/NEMESIS.data` + `dist/usb/comfort-reloaded-<version>.zip` | the two files for a USB stick |
 | `dist/comfort-reloaded-<version>.zip` | the NEMESIS package (for the Package Store or `nemesis install`) |
 | `dist/SHA256SUMS` | checksums |
 
