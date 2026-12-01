@@ -1,5 +1,8 @@
 # Comfort Reloaded (`comfort-reloaded`)
 
+> [!IMPORTANT]  
+> Used various LLMs as a playground for code generation and assistance in forking/structuring/coding the project.
+
 Automatic seat and steering-wheel comfort, and startup-notice dismissal, for **Hyundai, Kia and Genesis Gen5W**
 widescreen head units running **NEMESIS**. 
 
@@ -11,6 +14,8 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
 ![Overview: outside temperature, car status, and the heat level of each seat and the steering wheel](docs/screenshots/overview.png)
 
 ![Seats & Wheel: automatic climate, follow outside temperature, steering wheel heat and seat ventilation switches](docs/screenshots/seats-and-wheel.png)
+
+![Seats & Wheel, further down: passenger and rear seat choices, and the driver's seat side (left or right-hand drive)](docs/screenshots/seats-and-wheel-other-seats.png)
 
 ---
 
@@ -30,6 +35,8 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   have the same choices.
 - **Trim-aware.** Reads the car's seat option codes and hides ventilation or rear-seat controls the car
   doesn't have.
+- **Left or right-hand drive.** A Driver's seat setting (Left by default) puts the driver's cell on the right
+  side of the Overview, with the seat icons mirrored to match.
 - **°C and °F.** Follows the car's own temperature unit setting.
 - **Never overrides you.** Seats or the wheel already on at the start (from Bluelink or by hand) are never
   turned down.
