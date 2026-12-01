@@ -54,6 +54,22 @@ public final class TempFollowerTest {
         check("old settings without the key: off", false,
                 ComfortEngine.parseConfig(new org.json.JSONObject("{\"heat_low_f\":50}")).followTemp);
 
+        // driver's seat side (UI only)
+        check("left-hand drive by default", false, d.rightHandDrive);
+        ComfortConfig rhd = cfg.withRightHandDrive(true);
+        check("withRightHandDrive", true, rhd.rightHandDrive);
+        check("withRightHandDrive keeps followTemp", true, rhd.followTemp);
+        check("withFollowTemp keeps rightHandDrive", true, rhd.withFollowTemp(false).rightHandDrive);
+        check("other builders keep rightHandDrive (threshold)", true, rhd.withAdjustedThreshold(0, 1, false).rightHandDrive);
+        check("other builders keep rightHandDrive (metric threshold)", true, rhd.withAdjustedThreshold(2, -1, true).rightHandDrive);
+        check("other builders keep rightHandDrive (reset thresholds)", true, rhd.withDefaultThresholds().rightHandDrive);
+        check("other builders keep rightHandDrive (policy)", true, rhd.withRearRightPolicy(ComfortConfig.POLICY_OFF).rightHandDrive);
+        check("right-hand drive saved and read back", true, ComfortEngine.parseConfig(ComfortEngine.toJson(rhd)).rightHandDrive);
+        check("old settings without the key: left-hand drive", false,
+                ComfortEngine.parseConfig(new org.json.JSONObject("{\"heat_low_f\":50}")).rightHandDrive);
+        check("old °F-only settings keep right-hand drive", true,
+                ComfortEngine.parseConfig(new org.json.JSONObject("{\"heat_low_f\":50,\"right_hand_drive\":true}")).rightHandDrive);
+
         // what the thresholds want (°F defaults: heat 25/38/50, wheel 45, vent 75/85/95)
         check("40°F: driver low, passenger -1 step = off, rear match low, wheel on",
                 "{driver=1, passenger=0, rear_left=1, wheel=1}", TempFollower.desired(cfg, 40, false, NOBODY, CAPS).toString());

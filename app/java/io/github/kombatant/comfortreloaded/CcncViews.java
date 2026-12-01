@@ -4,13 +4,17 @@ import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -267,25 +271,17 @@ final class CcncViews {
     // ---- line glyphs (24-unit viewport, thin strokes like ccNC's icons) ----
 
     static final class Glyph extends Drawable {
-        static final int SEAT = 0, SEAT_HEAT = 1, SEAT_VENT = 2, WHEEL_HEAT = 3, BACK = 4, HOME = 5, MINUS = 6, PLUS = 7;
+        static final int BACK = 4, HOME = 5, MINUS = 6, PLUS = 7;
         private final int kind;
         private final float stroke;
-        private int color;
+        private final int color;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
-        private final RectF r = new RectF();
 
         Glyph(int kind, int color, float strokePx) {
             this.kind = kind;
             this.color = color;
             this.stroke = strokePx;
-        }
-
-        void setColor(int c) {
-            if (color != c) {
-                color = c;
-                invalidateSelf();
-            }
         }
 
         @Override
@@ -303,28 +299,6 @@ final class CcncViews {
             p.setStrokeJoin(Paint.Join.ROUND);
             path.reset();
             switch (kind) {
-                case SEAT:
-                case SEAT_HEAT:
-                case SEAT_VENT:
-                    seat(c, s, kind == SEAT ? 0f : -2.5f);
-                    if (kind == SEAT_HEAT) {
-                        wave(c, s, 15.0f, 3.5f, 10.5f);
-                        wave(c, s, 18.0f, 3.5f, 10.5f);
-                        wave(c, s, 21.0f, 3.5f, 10.5f);
-                    } else if (kind == SEAT_VENT) {
-                        fan(c, s, 18.2f, 7.2f, 3.6f);
-                    }
-                    break;
-                case WHEEL_HEAT:
-                    c.drawCircle(12f * s, 15f * s, 7f * s, p);
-                    c.drawCircle(12f * s, 15f * s, 2f * s, p);
-                    c.drawLine(5.2f * s, 14.2f * s, 10f * s, 14.8f * s, p);
-                    c.drawLine(18.8f * s, 14.2f * s, 14f * s, 14.8f * s, p);
-                    c.drawLine(12f * s, 17f * s, 12f * s, 21.8f * s, p);
-                    wave(c, s, 9f, 1.5f, 6.0f);
-                    wave(c, s, 12f, 1.5f, 6.0f);
-                    wave(c, s, 15f, 1.5f, 6.0f);
-                    break;
                 case BACK:
                     path.moveTo(15f * s, 4.5f * s);
                     path.lineTo(7.5f * s, 12f * s);
@@ -352,51 +326,6 @@ final class CcncViews {
                     break;
             }
             c.restore();
-        }
-
-        /** a side-view car seat (headrest, backrest, cushion), shifted left by dx to make room for heat / fan */
-        private void seat(Canvas c, float s, float dx) {
-            float x = dx;
-            r.set((7.2f + x) * s, 1.8f * s, (11.2f + x) * s, 5.0f * s);
-            c.drawRoundRect(r, 1.4f * s, 1.4f * s, p);
-            path.moveTo((7.6f + x) * s, 6.6f * s);
-            path.lineTo((5.8f + x) * s, 15.6f * s);
-            path.quadTo((5.4f + x) * s, 18.0f * s, (7.8f + x) * s, 18.0f * s);
-            path.lineTo((16.2f + x) * s, 18.0f * s);
-            path.quadTo((18.0f + x) * s, 18.0f * s, (18.0f + x) * s, 16.4f * s);
-            path.quadTo((18.0f + x) * s, 14.6f * s, (16.2f + x) * s, 14.6f * s);
-            path.lineTo((9.6f + x) * s, 14.6f * s);
-            path.lineTo((11.0f + x) * s, 7.4f * s);
-            path.quadTo((11.2f + x) * s, 6.2f * s, (10.0f + x) * s, 6.2f * s);
-            path.quadTo((8.0f + x) * s, 6.2f * s, (7.6f + x) * s, 6.6f * s);
-            c.drawPath(path, p);
-            path.reset();
-            c.drawLine((8.5f + x) * s, 18.0f * s, (7.5f + x) * s, 21.5f * s, p);
-            c.drawLine((15.5f + x) * s, 18.0f * s, (16.5f + x) * s, 21.5f * s, p);
-        }
-
-        private void wave(Canvas c, float s, float x, float top, float bottom) {
-            Path w = new Path();
-            float h = (bottom - top) / 3f;
-            w.moveTo(x * s, bottom * s);
-            w.quadTo((x - 1.1f) * s, (bottom - h * 0.5f) * s, x * s, (bottom - h) * s);
-            w.quadTo((x + 1.1f) * s, (bottom - h * 1.5f) * s, x * s, (bottom - 2 * h) * s);
-            w.quadTo((x - 1.1f) * s, (bottom - h * 2.5f) * s, x * s, top * s);
-            c.drawPath(w, p);
-        }
-
-        private void fan(Canvas c, float s, float cx, float cy, float rad) {
-            c.drawCircle(cx * s, cy * s, 0.8f * s, p);
-            for (int i = 0; i < 3; i++) {
-                double a = Math.toRadians(-90 + i * 120);
-                float bx = (float) (cx + Math.cos(a) * rad), by = (float) (cy + Math.sin(a) * rad);
-                double a2 = a + Math.toRadians(70);
-                float tx = (float) (cx + Math.cos(a2) * rad * 0.9), ty = (float) (cy + Math.sin(a2) * rad * 0.9);
-                Path blade = new Path();
-                blade.moveTo(cx * s, cy * s);
-                blade.quadTo(bx * s, by * s, tx * s, ty * s);
-                c.drawPath(blade, p);
-            }
         }
 
         @Override
@@ -566,24 +495,49 @@ final class CcncViews {
         return t;
     }
 
-    // ---- seat cell: as in ccNC's seat pop-up (glyph, three level bars, outlined in heat / vent colour) ----
+    // ---- seat / wheel icons: bitmaps in res/drawable-nodpi (cropped to the artwork), tinted at draw time ----
+
+    static final int ICON_SEAT_HEAT = 0, ICON_SEAT_VENT = 1, ICON_WHEEL_HEAT = 2;
+    private static final String[] ICON_NAMES = {
+            "seat_heat_left", "seat_heat_right", "seat_vent_left", "seat_vent_right", "wheel_heat" };
+    private static final Bitmap[] icons = new Bitmap[ICON_NAMES.length];
+    private static final boolean[] iconTried = new boolean[ICON_NAMES.length];
+
+    /** by the seat's side of the car: left-side icons have the heat / fan on the right of the seat (towards the
+     *  middle), right-side ones are mirrored; null if missing */
+    static synchronized Bitmap icon(Context c, int kind, boolean rightSide) {
+        int i = kind == ICON_WHEEL_HEAT ? 4 : kind * 2 + (rightSide ? 1 : 0);
+        if (!iconTried[i]) {
+            iconTried[i] = true;
+            Resources res = c.getResources();
+            int id = res.getIdentifier(ICON_NAMES[i], "drawable", c.getPackageName());
+            if (id != 0) icons[i] = BitmapFactory.decodeResource(res, id);
+        }
+        return icons[i];
+    }
+
+    // ---- seat cell: as in ccNC's seat pop-up (icon, three level bars, outlined in heat / vent colour) ----
 
     static final class SeatCell extends View {
         static final int IDLE = 0, HEATING = 1, VENTING = 2;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG),
-                bar = new Paint(Paint.ANTI_ALIAS_FLAG), label = new Paint(Paint.ANTI_ALIAS_FLAG), badge = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bar = new Paint(Paint.ANTI_ALIAS_FLAG), label = new Paint(Paint.ANTI_ALIAS_FLAG), badge = new Paint(Paint.ANTI_ALIAS_FLAG),
+                art = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF r = new RectF();
         private final String title;
         private final boolean wheel;
-        private final Glyph glyph;
+        private boolean rightSide;
+        private int tint;
         private int mode = IDLE, level;
         private boolean known;
         private String badgeText = "";
 
-        SeatCell(Context c, String title, boolean wheel) {
+        /** rightSide: the seat is on the car's right, so it gets the mirrored icon; ignored for the wheel */
+        SeatCell(Context c, String title, boolean wheel, boolean rightSide) {
             super(c);
             this.title = title;
             this.wheel = wheel;
+            this.rightSide = rightSide;
             float sp = c.getResources().getDisplayMetrics().scaledDensity;
             label.setTypeface(CcncLook.font(c, CcncLook.SEMIBOLD));
             label.setTextSize(16 * sp);
@@ -592,7 +546,14 @@ final class CcncViews {
             badge.setTextSize(13 * sp);
             badge.setTextAlign(Paint.Align.CENTER);
             edge.setStyle(Paint.Style.STROKE);
-            glyph = new Glyph(wheel ? Glyph.WHEEL_HEAT : Glyph.SEAT_HEAT, CcncLook.TEXT, px(c, 1.6f));
+        }
+
+        /** front seats swap sides with the driver's-seat setting */
+        void setRightSide(boolean v) {
+            if (rightSide != v) {
+                rightSide = v;
+                invalidate();
+            }
         }
 
         /** mode IDLE / HEATING / VENTING, level 0-3; known=false shows the bars as "no reading" */
@@ -630,13 +591,18 @@ final class CcncViews {
                 c.drawText(badgeText, w / 2f, 48 * dp, badge);
             }
 
-            glyph.setColor(CcncLook.TEXT);
-            int kind = wheel ? Glyph.WHEEL_HEAT : mode == VENTING ? Glyph.SEAT_VENT : Glyph.SEAT_HEAT;
-            Glyph g = glyph.kind == kind ? glyph : new Glyph(kind, CcncLook.TEXT, 1.6f * dp);
-            int gs = Math.round(40 * dp);
-            int gl = Math.round(w / 2f - gs / 2f), gt = Math.round(h - 34 * dp - gs - 8 * dp);
-            g.setBounds(gl, gt, gl + gs, gt + gs);
-            g.draw(c);
+            int kind = wheel ? ICON_WHEEL_HEAT : mode == VENTING ? ICON_SEAT_VENT : ICON_SEAT_HEAT;
+            Bitmap icon = icon(getContext(), kind, rightSide);
+            if (icon != null) {
+                if (art.getColorFilter() == null || tint != CcncLook.TEXT) {
+                    tint = CcncLook.TEXT;
+                    art.setColorFilter(new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN));
+                }
+                // same height for every icon, centred where the 40 dp glyph used to sit
+                float ih = 34 * dp, iw = ih * icon.getWidth() / icon.getHeight(), cy = h - 62 * dp;
+                r.set(w / 2f - iw / 2f, cy - ih / 2f, w / 2f + iw / 2f, cy + ih / 2f);
+                c.drawBitmap(icon, null, r, art);
+            }
 
             int bars = wheel ? 1 : 3;
             float bw = (wheel ? 40 : 20) * dp, gap = 6 * dp, bh = 4 * dp;

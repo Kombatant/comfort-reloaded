@@ -1148,6 +1148,7 @@ public final class ComfortEngine {
         int ventHighF = j.optInt("vent_high_f", d.ventHighF);
         boolean toastOnApply = j.optBoolean("toast_on_apply", d.toastOnApply);
         boolean followTemp = j.optBoolean("climate_follow_temp", d.followTemp);
+        boolean rightHandDrive = j.optBoolean("right_hand_drive", d.rightHandDrive);
         if (j.has("heat_high_c")) {
             return new ComfortConfig(
                     welcomeDismiss, welcomeDelayMs,
@@ -1164,7 +1165,7 @@ public final class ComfortEngine {
                     j.optInt("vent_low_c", ComfortConfig.fToC(ventLowF)),
                     j.optInt("vent_med_c", ComfortConfig.fToC(ventMedF)),
                     j.optInt("vent_high_c", ComfortConfig.fToC(ventHighF)),
-                    followTemp);
+                    followTemp, rightHandDrive);
         }
         return new ComfortConfig(
                 welcomeDismiss, welcomeDelayMs,
@@ -1173,7 +1174,7 @@ public final class ComfortEngine {
                 passengerPolicy, passengerAutoDetect,
                 rearLeftPolicy, rearRightPolicy,
                 ventEnabled, ventLowF, ventMedF, ventHighF,
-                toastOnApply).withFollowTemp(followTemp);
+                toastOnApply).withFollowTemp(followTemp).withRightHandDrive(rightHandDrive);
     }
 
     public static JSONObject toJson(ComfortConfig c) throws JSONException {
@@ -1196,6 +1197,7 @@ public final class ComfortEngine {
         j.put("vent_high_f", c.ventHighF);
         j.put("toast_on_apply", c.toastOnApply);
         j.put("climate_follow_temp", c.followTemp);
+        j.put("right_hand_drive", c.rightHandDrive);
         j.put("heat_high_c", c.heatHighC);
         j.put("heat_med_c", c.heatMedC);
         j.put("heat_low_c", c.heatLowC);

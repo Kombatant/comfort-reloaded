@@ -29,6 +29,8 @@ public final class ComfortConfig {
     /** keep adjusting seats and wheel during the drive as the outside temperature changes (off by default;
      *  the engine turns it off again when the driver changes a seat or the wheel by hand) */
     public final boolean followTemp;
+    /** the driver sits on the right: only mirrors the seat icons and cell order in the UI (off by default) */
+    public final boolean rightHandDrive;
     public final int heatHighC;
     public final int heatMedC;
     public final int heatLowC;
@@ -150,7 +152,41 @@ public final class ComfortConfig {
             int ventMedC,
             int ventHighC,
             boolean followTemp) {
+        this(welcomeDismiss, welcomeDelayMs, climateEnabled, heatHighF, heatMedF, heatLowF, wheelEnabled, wheelF,
+                passengerPolicy, passengerAutoDetect, rearLeftPolicy, rearRightPolicy,
+                ventEnabled, ventLowF, ventMedF, ventHighF, toastOnApply,
+                heatHighC, heatMedC, heatLowC, wheelC, ventLowC, ventMedC, ventHighC, followTemp, false);
+    }
+
+    public ComfortConfig(
+            boolean welcomeDismiss,
+            int welcomeDelayMs,
+            boolean climateEnabled,
+            int heatHighF,
+            int heatMedF,
+            int heatLowF,
+            boolean wheelEnabled,
+            int wheelF,
+            String passengerPolicy,
+            boolean passengerAutoDetect,
+            String rearLeftPolicy,
+            String rearRightPolicy,
+            boolean ventEnabled,
+            int ventLowF,
+            int ventMedF,
+            int ventHighF,
+            boolean toastOnApply,
+            int heatHighC,
+            int heatMedC,
+            int heatLowC,
+            int wheelC,
+            int ventLowC,
+            int ventMedC,
+            int ventHighC,
+            boolean followTemp,
+            boolean rightHandDrive) {
         this.followTemp = followTemp;
+        this.rightHandDrive = rightHandDrive;
         this.welcomeDismiss = welcomeDismiss;
         this.welcomeDelayMs = clamp(welcomeDelayMs, 0, 10000);
         this.climateEnabled = climateEnabled;
@@ -261,7 +297,7 @@ public final class ComfortConfig {
 
     public ComfortConfig withDefaultThresholds() {
         ComfortConfig d = defaults();
-        return keepFollow(new ComfortConfig(
+        return keepFlags(new ComfortConfig(
                 welcomeDismiss, welcomeDelayMs,
                 climateEnabled, d.heatHighF, d.heatMedF, d.heatLowF,
                 wheelEnabled, d.wheelF,
@@ -274,6 +310,14 @@ public final class ComfortConfig {
     }
 
     public ComfortConfig withFollowTemp(boolean v) {
+        return withFlags(v, rightHandDrive);
+    }
+
+    public ComfortConfig withRightHandDrive(boolean v) {
+        return withFlags(followTemp, v);
+    }
+
+    private ComfortConfig withFlags(boolean follow, boolean rhd) {
         return new ComfortConfig(
                 welcomeDismiss, welcomeDelayMs,
                 climateEnabled, heatHighF, heatMedF, heatLowF,
@@ -283,12 +327,12 @@ public final class ComfortConfig {
                 ventEnabled, ventLowF, ventMedF, ventHighF,
                 toastOnApply,
                 heatHighC, heatMedC, heatLowC,
-                wheelC, ventLowC, ventMedC, ventHighC, v);
+                wheelC, ventLowC, ventMedC, ventHighC, follow, rhd);
     }
 
-    /** builders below construct a fresh config: carry this one's followTemp over */
-    private ComfortConfig keepFollow(ComfortConfig c) {
-        return c.followTemp == followTemp ? c : c.withFollowTemp(followTemp);
+    /** builders below construct a fresh config: carry this one's followTemp and rightHandDrive over */
+    private ComfortConfig keepFlags(ComfortConfig c) {
+        return c.followTemp == followTemp && c.rightHandDrive == rightHandDrive ? c : c.withFlags(followTemp, rightHandDrive);
     }
 
     private ComfortConfig copyWith(
@@ -302,7 +346,7 @@ public final class ComfortConfig {
             boolean nextPassengerAutoDetect,
             String nextRearLeftPolicy,
             String nextRearRightPolicy) {
-        return keepFollow(new ComfortConfig(
+        return keepFlags(new ComfortConfig(
                 nextWelcomeDismiss, nextWelcomeDelayMs,
                 nextClimateEnabled, heatHighF, heatMedF, heatLowF,
                 nextWheelEnabled, wheelF,
@@ -367,7 +411,7 @@ public final class ComfortConfig {
                 if (hmC > hlC) hmC = hlC;
                 if (hhC > hmC) hhC = hmC;
             }
-            return keepFollow(new ComfortConfig(
+            return keepFlags(new ComfortConfig(
                     welcomeDismiss, welcomeDelayMs,
                     climateEnabled, cToF(hhC), cToF(hmC), cToF(hlC),
                     wheelEnabled, cToF(wC),
@@ -425,7 +469,7 @@ public final class ComfortConfig {
             if (hm > hl) hm = hl;
             if (hh > hm) hh = hm;
         }
-        return keepFollow(new ComfortConfig(
+        return keepFlags(new ComfortConfig(
                 welcomeDismiss, welcomeDelayMs,
                 climateEnabled, hh, hm, hl,
                 wheelEnabled, wf,

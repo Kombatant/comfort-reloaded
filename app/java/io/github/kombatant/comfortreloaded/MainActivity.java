@@ -38,6 +38,8 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         { ComfortConfig.POLICY_MATCH, "Match" }
     };
 
+    private static final String[][] SIDE_OPTIONS = { { "left", "Left" }, { "right", "Right" } };
+
     private static int activeTab = TAB_OVERVIEW;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -63,6 +65,8 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
     private TextView chipGear;
     private TextView chipLink;
     private CcncViews.SeatCell cellDriver, cellPassenger, cellRearLeft, cellRearRight, cellWheel;
+    private LinearLayout seatsRow;
+    private Boolean seatsRhd;   // the layout seatsRow was last built for (null = not yet)
     private TextView lblClimateMsg, lblClimateTime, lblWelcomeMsg, lblWelcomeTime;
 
     // seats & wheel
@@ -73,6 +77,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
     private CcncViews.Options optPassenger, optRearLeft, optRearRight;
     private View rowPassengerAuto, rowRearLeft, rowRearRight;
     private TextView lblPassengerAutoSub;
+    private CcncViews.Options optDriverSide;
 
     // thresholds
     private CcncViews.Scale scale;
@@ -258,21 +263,16 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         heroLp.bottomMargin = d(16);
         c.addView(hero, heroLp);
 
-        // the seats, as in ccNC's seat pop-up
-        LinearLayout seats = new LinearLayout(this);
-        seats.setOrientation(LinearLayout.HORIZONTAL);
-        cellDriver = new CcncViews.SeatCell(this, "Driver", false);
-        cellPassenger = new CcncViews.SeatCell(this, "Passenger", false);
-        cellRearLeft = new CcncViews.SeatCell(this, "Rear Left", false);
-        cellRearRight = new CcncViews.SeatCell(this, "Rear Right", false);
-        cellWheel = new CcncViews.SeatCell(this, "Steering Wheel", true);
-        CcncViews.SeatCell[] cells = { cellDriver, cellPassenger, cellRearLeft, cellRearRight, cellWheel };
-        for (int i = 0; i < cells.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, d(150), 1f);
-            if (i > 0) lp.leftMargin = d(12);
-            seats.addView(cells[i], lp);
-        }
-        c.addView(seats);
+        // the seats, as in ccNC's seat pop-up (laid out by layoutSeats for the driver's side)
+        seatsRow = new LinearLayout(this);
+        seatsRow.setOrientation(LinearLayout.HORIZONTAL);
+        cellDriver = new CcncViews.SeatCell(this, "Driver", false, false);
+        cellPassenger = new CcncViews.SeatCell(this, "Passenger", false, true);
+        cellRearLeft = new CcncViews.SeatCell(this, "Rear Left", false, false);
+        cellRearRight = new CcncViews.SeatCell(this, "Rear Right", false, true);
+        cellWheel = new CcncViews.SeatCell(this, "Steering Wheel", true, false);
+        layoutSeats(current.rightHandDrive);
+        c.addView(seatsRow);
 
         c.addView(section("Recent activity"));
         lblClimateMsg = new TextView(this);
@@ -293,6 +293,23 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
                     }
                 }), false));
         return c;
+    }
+
+    /** front seats in the order they sit in the car (driver on the left or right); rear and wheel stay put */
+    private void layoutSeats(boolean rhd) {
+        if (seatsRhd != null && seatsRhd == rhd) return;
+        seatsRhd = rhd;
+        cellDriver.setRightSide(rhd);
+        cellPassenger.setRightSide(!rhd);
+        CcncViews.SeatCell[] cells = rhd
+                ? new CcncViews.SeatCell[] { cellPassenger, cellDriver, cellRearLeft, cellRearRight, cellWheel }
+                : new CcncViews.SeatCell[] { cellDriver, cellPassenger, cellRearLeft, cellRearRight, cellWheel };
+        seatsRow.removeAllViews();
+        for (int i = 0; i < cells.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, d(150), 1f);
+            if (i > 0) lp.leftMargin = d(12);
+            seatsRow.addView(cells[i], lp);
+        }
     }
 
     private TextView chip() {
@@ -404,6 +421,16 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         });
         rowRearRight = row("Rear right", "Heating. Two-level seats use Low for Medium", optRearRight, false);
         c.addView(rowRearRight);
+
+        c.addView(section("Car"));
+        optDriverSide = new CcncViews.Options(this, SIDE_OPTIONS, current.rightHandDrive ? "right" : "left", new CcncViews.OnPick() {
+            @Override
+            public void onPick(String v) {
+                save(current.withRightHandDrive("right".equals(v)));
+            }
+        });
+        c.addView(row("Driver's seat", "Which side the driver sits on. Sets the seat order and icons on the Overview",
+                optDriverSide, false));
         return c;
     }
 
@@ -716,6 +743,8 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
                 : "Uses the seat and seat-belt sensors, and turns on if a passenger sits down later");
         optRearLeft.setValue(c.rearLeftPolicy);
         optRearRight.setValue(c.rearRightPolicy);
+        optDriverSide.setValue(c.rightHandDrive ? "right" : "left");
+        layoutSeats(c.rightHandDrive);
 
         String u = latestMetric ? "°C" : "°F";
         int[] heat = latestMetric ? new int[] { c.heatHighC, c.heatMedC, c.heatLowC } : new int[] { c.heatHighF, c.heatMedF, c.heatLowF };
