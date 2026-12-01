@@ -15,6 +15,16 @@ fi
 [ -d "$U/run/dalvik-cache" ] || mkdir "$U/run/dalvik-cache" 2>/dev/null
 export ANDROID_ROOT=/system
 export ANDROID_DATA=$U/run
+if [ -z "$BOOTCLASSPATH" ] && [ -r /init.environ.rc ]; then
+    # the firmware's own value (init exports it from here); mksh builtins only
+    while read _k _n _v; do
+        if [ "$_k" = export ] && [ "$_n" = BOOTCLASSPATH ] && [ -n "$_v" ]; then
+            export BOOTCLASSPATH="$_v"
+            echo "comfortd: BOOTCLASSPATH was unset, read it from /init.environ.rc"
+            break
+        fi
+    done < /init.environ.rc
+fi
 if [ -z "$BOOTCLASSPATH" ]; then
     export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/framework2.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar:/system/framework/webviewchromium.jar:/system/framework/automotive.jar
     echo "comfortd: BOOTCLASSPATH was unset, using the Gen5W default"

@@ -3,13 +3,13 @@ version=1.2
 id=comfort-reloaded
 name=Comfort Reloaded
 type=application,service
-package-version=0.3.2
+package-version=0.3.3
 short-desc="Auto seat & wheel heat and vent, startup notice dismissal."
 detailed-desc="Comfort Reloaded, a fork of Comfort & Startup by lemoyneiv for NEMESIS. Warms seats and wheel in 3 cold tiers, ventilates in 3 warm tiers, can follow the outside temperature, and can dismiss the startup notice in Park."
 os=any
 models=any
 favicon=icon.png
-depends="!hmgapi.hmgapi-comfort,!coldstart.heat,!local.hkmc.factory82,!nemesis_comfort"
+depends="!hmgapi.hmgapi-comfort,!comfort.gen5w,!coldstart.heat,!local.hkmc.factory82,!nemesis_comfort"
 postinstall=scripts/post.sh
 postuninstall=scripts/postun.sh
 

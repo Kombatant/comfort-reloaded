@@ -6,7 +6,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Host tests for the daemon backend: CarCommands guards (against a fake car), the CarLink
@@ -142,6 +144,30 @@ public final class CarLinkTest {
         check("other keys kept", 48, s2.get().optInt("heat_low_f"));
         check("parseConfig sees saved threshold", 48, ComfortEngine.parseConfig(s2.get()).heatLowF);
         check("ComfortConfig default: notice off", false, ComfortConfig.defaults().welcomeDismiss);
+
+        // ---- raw reading normalisation (out-of-range values are unknown, not "out of P" / "charging") ----
+        check("gear 1 = in P", "1", GenFiveCar.gearText(1));
+        check("gear 0 = out of P", "0", GenFiveCar.gearText(0));
+        check("gear -1 unknown", null, GenFiveCar.gearText(-1));
+        check("gear 2 unknown", null, GenFiveCar.gearText(2));
+        check("gear 255 unknown", null, GenFiveCar.gearText(0xff));
+        check("gear no answer unknown", null, GenFiveCar.gearText(Integer.MIN_VALUE));
+        check("charging 0", "0", GenFiveCar.chargingText(0));
+        check("charging 3", "3", GenFiveCar.chargingText(3));
+        check("charging 254", "254", GenFiveCar.chargingText(254));
+        check("charging 255 sentinel unknown", null, GenFiveCar.chargingText(0xff));
+        check("charging -1 unknown", null, GenFiveCar.chargingText(-1));
+        check("seat state 0", "0", GenFiveCar.seatStateText(0));
+        check("seat state 15", "15", GenFiveCar.seatStateText(0xf));
+        check("seat state 7", "7", GenFiveCar.seatStateText(7));
+        check("seat state -1 unknown", null, GenFiveCar.seatStateText(-1));
+        Map<String, String> unknownGear = new HashMap<String, String>();
+        unknownGear.put("hv.ready", "1");
+        unknownGear.put("gear.park", "-");
+        check("unknown gear is not confirmed out of P", false, ComfortPolicy.isConfirmedOutOfPark(unknownGear));
+        Map<String, String> sentinelCharging = new HashMap<String, String>();
+        sentinelCharging.put("charging", "-");
+        check("unknown charging is not charging", false, ComfortPolicy.isChargingActive(sentinelCharging));
 
         // ---- dispatch with the real GenFiveCar on a host with no car services ----
         GenFiveCar real = new GenFiveCar(null, s2);

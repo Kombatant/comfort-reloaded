@@ -39,9 +39,9 @@ final class GenFiveCar implements CarCommands.Car {
         { "bcm", "BCM_SERVICE", "com.hkmc.micom.bcm", "com.hkmc.bcm.IBCMService" },
         { "system", "SYSTEM_SERVICE", "com.hkmc.micom.system", "com.hkmc.micom.ISystemService" },
         { "usm", "USM_SERVICE", "com.hkmc.micom.usm", "com.hkmc.usm.IUSMService" },
-        { "vr", "VR_SERVICE", null, "com.hkmc.vr.IVRService" },
-        { "hev", "HEV_SERVICE", null, "com.hkmc.hev.IHEVService" },
-        { "factory", "FACTORY_SERVICE", null, "com.hkmc.factory.IMicomFactoryService" },
+        { "vr", "VR_SERVICE", "com.hkmc.micom.vr", "com.hkmc.vr.IVRService" },
+        { "hev", "HEV_SERVICE", "com.hkmc.micom.hev", "com.hkmc.hev.IHEVService" },
+        { "factory", "FACTORY_SERVICE", "com.hkmc.micom.factory", "com.hkmc.factory.IMicomFactoryService" },
     };
 
     private synchronized Object service(String key) throws Exception {
@@ -137,6 +137,25 @@ final class GenFiveCar implements CarCommands.Car {
 
     // ---- readings (names and value formats the engine expects) ----
 
+    // Raw values outside the known range read as unknown (null -> "-"), as upstream does: an
+    // uninitialised gear must not look like "out of P" (it would end the startup-notice retries
+    // early) and a 255 charging sentinel must not look like charging.
+
+    /** gear P status: 1 in P, 0 out of P, anything else unknown */
+    static String gearText(int g) {
+        return g == 1 ? "1" : (g == 0 ? "0" : null);
+    }
+
+    /** HSCAN charging status 0..254; 255 (0xff) is the "no value" sentinel */
+    static String chargingText(int c) {
+        return c >= 0 && c < 0xff ? String.valueOf(c) : null;
+    }
+
+    /** BCM seat heat state; negative means the call returned nothing usable */
+    static String seatStateText(int st) {
+        return st >= 0 ? String.valueOf(st) : null;
+    }
+
     /** a reading as text, or "-" when the car doesn't answer */
     String read(String name) {
         try {
@@ -148,14 +167,8 @@ final class GenFiveCar implements CarCommands.Car {
     }
 
     private String readOrNull(String name) throws Exception {
-        if ("gear.park".equals(name)) {
-            int g = callInt("system", "getGearPStatus");
-            return g == Integer.MIN_VALUE ? null : (g == 1 ? "1" : "0");
-        }
-        if ("charging".equals(name)) {
-            int c = callInt("hscan", "getChargingStatus");
-            return c == Integer.MIN_VALUE ? null : String.valueOf(c);
-        }
+        if ("gear.park".equals(name)) return gearText(callInt("system", "getGearPStatus"));
+        if ("charging".equals(name)) return chargingText(callInt("hscan", "getChargingStatus"));
         if ("hv.ready".equals(name)) {
             int v = hev(evReadyFlag());
             return v < 0 ? null : String.valueOf(v);
@@ -166,7 +179,7 @@ final class GenFiveCar implements CarCommands.Car {
             if (id == null) return null;
             int st = callInt("bcm", "get" + id + "SeatHeatState");
             if (st == Integer.MIN_VALUE) return null;
-            if (name.startsWith("seat_state.")) return String.valueOf(st);
+            if (name.startsWith("seat_state.")) return seatStateText(st);
             if (st == 0 || st == 0xf || st < 0) return null;   // not known yet / invalid
             if (name.startsWith("seat_heat.")) {
                 if (st < 6 || st > 8) return "0";
