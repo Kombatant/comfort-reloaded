@@ -198,6 +198,21 @@ public final class CarLinkTest {
         check("no probe: cabin-state refused, not a crash", "1",
                 new CarLinkServer(real, new CarCommands(real), s2, null).dispatch(new String[] { "cabin-state" })[0]);
         check("ping", "0:pong", join2(srv.dispatch(new String[] { "ping" })));
+
+        // app lines for comfortd.log, and the descriptor helpers
+        check("note op", "0:ok", join2(srv.dispatch(new String[] { "note", "follow: on" })));
+        check("note needs one text", "2", srv.dispatch(new String[] { "note" })[0]);
+        CarLinkServer quiet = new CarLinkServer(real, new CarCommands(real), s2, null);
+        for (int i = 0; i < CarLinkServer.NOTES_PER_MINUTE; i++) quiet.noteAllowed(1000L);
+        check("notes are rate-limited", false, quiet.noteAllowed(2000L));
+        check("... per minute", true, quiet.noteAllowed(62000L));
+        check("note clipped to one line", "a b...", CarLinkServer.clip("a\nbcd", 3));
+        check("fd limit parsed", 1024, CarLinkServer.parseFdLimit(
+                "Limit                     Soft Limit           Hard Limit           Units     \n"
+                + "Max cpu time              unlimited            unlimited            seconds   \n"
+                + "Max open files            1024                 4096                 files     \n"));
+        check("fd limit unlimited/absent", -1, CarLinkServer.parseFdLimit("Max open files  unlimited  unlimited  files\n"));
+        check("fd limit no text", -1, CarLinkServer.parseFdLimit(null));
         check("whoami (non-empty, not root)", "0:comfort-reloaded", join2(srv.dispatch(new String[] { "whoami" })));
         check("readings without the car are '-'", "0:gear.park -\nhv.ready -\nseat_heat.driver -\noutside_temp_f -\n",
                 join2(srv.dispatch(new String[] { "vehicle", "gear.park", "hv.ready", "seat_heat.driver", "outside_temp_f" })));

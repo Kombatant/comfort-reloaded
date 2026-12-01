@@ -182,6 +182,84 @@ public final class TempFollowerTest {
         check("a reading that drops out isn't a change", TempFollower.NONE, f.tick(cfg, blank, 40, false, NOBODY, CAPS, 19000).type);
         check("no temperature: no change", TempFollower.NONE, f.tick(cfg, start, Float.NaN, false, NOBODY, CAPS, 80000).type);
 
+        // ---- turned on mid-drive when it's already cold: seat and wheel off get turned on ----
+        f = new TempFollower();
+        t = 0;
+        f.restart(t);
+        Map<String, String> off = car(0, 0, 0, 0, 0);
+        f.tick(c, off, 5f, true, NOBODY, CAPS, t = 16000);
+        String ev = f.takeEvent();
+        check("starting point is logged", true, ev != null && ev.startsWith("following from 5°C: driver off"));
+        check("... with what the thresholds want", true, ev != null && ev.contains("the thresholds want driver heat low, rear left heat low, wheel on"));
+        check("already cold: waits a minute", TempFollower.NONE, f.tick(c, off, 5f, true, NOBODY, CAPS, t += 3000).type);
+        check("... the wait is logged", true, String.valueOf(f.takeEvent()).contains("changing it if that holds for 60 s"));
+        r = f.tick(c, off, 5f, true, NOBODY, CAPS, t += 61000);
+        check("already cold: turns seat and wheel on", "seat_heat driver low; seat_heat rear_left low; wheel_heat on", acts(r));
+        check("... keys line up with the actions", "[driver, rear_left, wheel]", String.valueOf(r.keys));
+
+        // ---- the wheel command failed (daemon restarting): tried again ----
+        f.onStepFailed("wheel");
+        check("a failed step is logged", true, String.valueOf(f.takeEvent()).contains("wheel: change failed, will try again (1/3)"));
+        f.onComfortApplied(t);
+        Map<String, String> noWheel = car(1, 0, 1, 0, 0);
+        check("after a failure: settles", TempFollower.NONE, f.tick(c, noWheel, 5f, true, NOBODY, CAPS, t += 16000).type);
+        check("... notices the wheel is still off", TempFollower.NONE, f.tick(c, noWheel, 5f, true, NOBODY, CAPS, t += 3000).type);
+        r = f.tick(c, noWheel, 5f, true, NOBODY, CAPS, t += 61000);
+        check("... and tries the wheel again", "wheel_heat on", acts(r));
+        f.onStepFailed("wheel");
+        f.onStepFailed("wheel");
+        f.takeEvent();
+        f.onStepFailed("wheel");
+        check("gives up after 3 retries", true, String.valueOf(f.takeEvent()).contains("giving up after 3 failed tries"));
+
+        // ---- the driver seat doesn't read when the step is due: the step isn't lost ----
+        f = new TempFollower();
+        t = 0;
+        f.restart(t);
+        Map<String, String> warmish = car(1, 0, 1, 0, 1);   // 5 °C: low, wheel on
+        f.tick(c, warmish, 5f, true, NOBODY, CAPS, t = 16000);
+        Map<String, String> noDriver = new HashMap<String, String>(warmish);
+        noDriver.put("seat_heat.driver", "-");
+        f.tick(c, noDriver, -6f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, noDriver, -6f, true, NOBODY, CAPS, t += 61000);
+        check("unreadable driver seat skipped for now", "seat_heat passenger medium; seat_heat rear_left high", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> back = car(1, 2, 3, 0, 1);
+        f.tick(c, back, -6f, true, NOBODY, CAPS, t += 16000);
+        f.tick(c, back, -6f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, back, -6f, true, NOBODY, CAPS, t += 61000);
+        check("... and set once it reads again", "seat_heat driver high", acts(r));
+
+        // ---- starting point: what the controls already give ----
+        Map<String, Integer> want = new java.util.LinkedHashMap<String, Integer>();
+        want.put("driver", 1);
+        want.put("passenger", 0);
+        want.put("wheel", 1);
+        Map<String, Integer> have = new java.util.LinkedHashMap<String, Integer>();
+        have.put("driver", 3);
+        have.put("passenger", -2);
+        have.put("wheel", 0);
+        check("higher seat kept, idle-wanted vent kept, wheel off taken over",
+                "{driver=1, passenger=0, wheel=0}", TempFollower.startingPoint(want, have).toString());
+        check("vent on while heat is wanted is taken over", false, TempFollower.covers(-1, 2));
+
+        // ---- MANUAL says what changed ----
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, warmish, 5f, true, NOBODY, CAPS, 16000);
+        r = f.tick(c, car(0, 0, 1, 0, 1), 5f, true, NOBODY, CAPS, 19000);
+        check("manual change detail", "was heat low, now off", r.detail);
+
+        // ---- log lines only for changes that hold two polls ----
+        String[] st = { "", "" };
+        check("new value: not yet", false, ComfortEngine.changedAndHeld(st, "ign=1"));
+        check("... held a second poll: logged", true, ComfortEngine.changedAndHeld(st, "ign=1"));
+        check("... unchanged: not again", false, ComfortEngine.changedAndHeld(st, "ign=1"));
+        check("one-poll blip: not logged", false, ComfortEngine.changedAndHeld(st, "ign=-1"));
+        check("... back to the logged value: nothing", false, ComfortEngine.changedAndHeld(st, "ign=1"));
+        check("a real change, first poll", false, ComfortEngine.changedAndHeld(st, "ign=0"));
+        check("... second poll: logged", true, ComfortEngine.changedAndHeld(st, "ign=0"));
+
         System.out.println(failures == 0 ? "PASS TempFollowerTest" : "FAILED " + failures);
         if (failures != 0) System.exit(1);
     }

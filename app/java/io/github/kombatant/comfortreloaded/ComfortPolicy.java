@@ -580,9 +580,18 @@ public final class ComfortPolicy {
             Map<String, String> readings, boolean screenInteractive, int ignOn) {
         if (readings == null) return false;
         if ("1".equals(readings.get("hv.ready"))) return true;
+        if (isDrivingOnIgnition(readings, ignOn)) return true;
         return screenInteractive
                 && "1".equals(readings.get("gear.park"))
                 && (isBcmSeatClimateReady(readings) || ignOn == 1);
+    }
+
+    /**
+     * Ignition ON and out of Park: someone is driving. A PHEV (and any non-EV) doesn't keep {@code hv.ready} at 1
+     * for the whole drive (the car log shows it missing while driving), so this mustn't depend on it.
+     */
+    public static boolean isDrivingOnIgnition(Map<String, String> readings, int ignOn) {
+        return readings != null && ignOn == 1 && "0".equals(readings.get("gear.park"));
     }
 
     /**

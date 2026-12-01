@@ -664,9 +664,11 @@ public final class ComfortEngine {
                 }
                 Map<String, String> v = lastReadings;
 
+                // AV-Off / black screen with ignition still ON (e.g. the AV button while driving) isn't power-off
+                boolean carOn = "1".equals(v.get("hv.ready")) || cabin.ignOn == 1;
                 if (cabin.mobisSleeping == 1) {
                     mobisAwake = false;
-                    if (!"1".equals(v.get("hv.ready"))) {
+                    if (!carOn) {
                         driveTracker.onPowerOff();
                         boardingTracker.reset();
                         welcomeTracker.onScreenOff();
@@ -679,7 +681,7 @@ public final class ComfortEngine {
                 } else if (cabin.mobisSleeping == 0) {
                     mobisAwake = true;
                     if (lastEngineMobisSleeping == 1) {
-                        if (!"1".equals(v.get("hv.ready"))) {
+                        if (!carOn) {
                             driveTracker.onPowerOff();
                             boardingTracker.reset();
                             tempTimeoutRetries = 0;
@@ -943,11 +945,12 @@ public final class ComfortEngine {
         tempTimeoutRetries = 0;
         ComfortPolicy.Plan plan = ComfortPolicy.evaluateClimate(
                 config, v, presence, seatCaps, isMetricUnits());
+        String ambient = ComfortPolicy.formatAmbientDisplay(v, isMetricUnits());
         if (plan.actions.isEmpty()) {
             driveTracker.markCompleted();
             boardingTracker.onSessionClimateEvaluated(config, presence);
             lastClimateStatus = stamp(plan.summary);
-            Log.i(TAG, "[comfort-reloaded] " + plan.summary);
+            note(api, "start climate at " + ambient + ": " + plan.summary);
             return;
         }
 
@@ -956,7 +959,7 @@ public final class ComfortEngine {
         driveTracker.markCompleted();
         boardingTracker.onSessionClimateEvaluated(config, presence);
         lastClimateStatus = stamp(plan.summary + (appliedAll ? "" : " (partial)"));
-        Log.i(TAG, "[comfort-reloaded] " + lastClimateStatus);
+        note(api, "start climate at " + ambient + ": " + plan.summary + (appliedAll ? "" : " (partial)"));
         if (config.toastOnApply) {
             CarLink.toast(appContext, "Comfort Reloaded: " + plan.summary);
         }
@@ -992,10 +995,18 @@ public final class ComfortEngine {
      */
     private void followTick(CarLink api, Map<String, String> v, OccupantSignalProbe.CabinState cabin,
             OccupantSignalProbe.PassengerPresence presence, boolean interactive) {
-        boolean active = config.followTemp
-                && config.climateEnabled
-                && driveTracker.isCompleted()
-                && ComfortPolicy.isActiveClimateSession(v, interactive, cabin.ignOn);
+        boolean session = ComfortPolicy.isActiveClimateSession(v, interactive, cabin.ignOn);
+        noteDriveSignals(api, v, cabin, session);
+        String state = !config.followTemp ? "off"
+                : !config.climateEnabled ? "off (auto climate is off)"
+                : !session ? "paused (no drive)"
+                : !driveTracker.isCompleted() ? "waiting for the start-of-drive climate"
+                : "on";
+        if (!state.equals(lastFollowState)) {
+            lastFollowState = state;
+            note(api, "follow outside temperature: " + state);
+        }
+        boolean active = "on".equals(state);
         long now = SystemClock.elapsedRealtime();
         if (!active) {
             if (followActive) follower.reset();
@@ -1017,20 +1028,75 @@ public final class ComfortEngine {
             String msg = "Follow outside temperature turned off: you changed " + TempFollower.controlName(r.control);
             lastClimateStatus = stamp(msg);
             Log.i(TAG, "[comfort] " + msg);
+            note(api, "follow: turned itself off, " + TempFollower.describeControl(r.control) + " changed by hand ("
+                    + r.detail + ")");
             CarLink.toast(appContext, "Comfort Reloaded: " + msg);
         } else if (r.type == TempFollower.APPLY) {
-            boolean ok = executeFollowActions(api, r.actions);
+            note(api, "follow: " + r.summary);
+            boolean ok = executeFollowActions(api, r);
             follower.onComfortApplied(SystemClock.elapsedRealtime());
             lastClimateStatus = stamp(r.summary + (ok ? "" : " (partial)"));
             Log.i(TAG, "[comfort] follow: " + lastClimateStatus);
             if (config.toastOnApply) CarLink.toast(appContext, "Comfort Reloaded: " + r.summary);
         }
+        String ev = follower.takeEvent();
+        if (ev != null) note(api, "follow: " + ev);
     }
 
-    /** one try per change (two-level rear seats get High for Medium); the next follow step catches up otherwise */
-    private boolean executeFollowActions(CarLink api, List<ComfortPolicy.Action> actions) {
+    private String lastFollowState = "";
+    private final String[] driveSignals = { "", "" };   // logged, seen once
+    private final String[] notedTemp = { "", "" };
+
+    /**
+     * a line in comfortd.log when the drive signals or the outside temperature (0.5° steps) change and hold for
+     * two polls (a one-poll blip of a reading isn't logged)
+     */
+    private void noteDriveSignals(CarLink api, Map<String, String> v, OccupantSignalProbe.CabinState cabin,
+            boolean session) {
+        String signals = "hv.ready=" + v.get("hv.ready") + " gear.park=" + v.get("gear.park") + " ign=" + cabin.ignOn
+                + " drive=" + (session ? "yes" : "no");
+        if (changedAndHeld(driveSignals, signals)) note(api, "car: " + signals);
+        if (!session) return;
+        boolean metric = isMetricUnits();
+        float t = metric ? ComfortPolicy.readAmbientC(v) : ComfortPolicy.readAmbientF(v);
+        if (Float.isNaN(t)) return;
+        String temp = metric ? ComfortPolicy.formatTenths(Math.round(t * 2f) / 2f) + "°C" : Math.round(t) + "°F";
+        if (changedAndHeld(notedTemp, temp)) note(api, "outside " + temp);
+    }
+
+    /** {logged, seenOnce}: true (and remembered) when {@code now} differs from what was logged two polls running */
+    static boolean changedAndHeld(String[] state, String now) {
+        if (now.equals(state[0])) {
+            state[1] = "";
+            return false;
+        }
+        if (now.equals(state[1])) {
+            state[0] = now;
+            state[1] = "";
+            return true;
+        }
+        state[1] = now;
+        return false;
+    }
+
+    /** logcat, and comfortd.log through the daemon (best effort: never fails the caller) */
+    private void note(CarLink api, String msg) {
+        Log.i(TAG, "[comfort] " + msg);
+        try {
+            api.call("note", msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * one try per change (two-level rear seats get High for Medium); a change that failed for a passing reason
+     * (daemon restarting, car busy) is tried again at the next follow step
+     */
+    private boolean executeFollowActions(CarLink api, TempFollower.Result r) {
         boolean all = true;
-        for (ComfortPolicy.Action a : actions) {
+        for (int i = 0; i < r.actions.size(); i++) {
+            ComfortPolicy.Action a = r.actions.get(i);
+            String failure = null;
             try {
                 api.command(a.command, a.args());
             } catch (CarLink.CarLinkException e) {
@@ -1039,15 +1105,19 @@ public final class ComfortEngine {
                     try {
                         api.command(a.command, a.target, ComfortPolicy.fallbackTwoStep(a.level));
                         continue;
-                    } catch (IOException ignored) {
+                    } catch (IOException e2) {
+                        msg = String.valueOf(e2.getMessage());
                     }
                 }
-                all = false;
-                Log.w(TAG, "[comfort] follow " + a + ": " + msg);
+                failure = msg;
             } catch (IOException e) {
-                all = false;
-                Log.w(TAG, "[comfort] follow " + a + ": " + e);
+                failure = String.valueOf(e);
             }
+            if (failure == null) continue;
+            all = false;
+            Log.w(TAG, "[comfort] follow " + a + ": " + failure);
+            note(api, "follow: " + a + " failed: " + failure);
+            if (!ComfortPolicy.isPermanentCommandRefusal(failure)) follower.onStepFailed(r.keys.get(i));
         }
         return all;
     }

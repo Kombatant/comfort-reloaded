@@ -359,7 +359,11 @@ public final class WelcomeDaemon {
                     for (int i = 0; i < 3; i++) {   // the pushed values can take a few seconds after registering
                         SystemClock.sleep(8000L);
                         try {
-                            log("cabin check " + (i + 1) + ": " + p.readCabinState().summary());
+                            GenFiveCar gc = car;
+                            String drive = gc == null ? "" : " hv.ready=" + gc.read("hv.ready")
+                                    + " gear.park=" + gc.read("gear.park");
+                            log("cabin check " + (i + 1) + ": " + p.readCabinState().summary() + drive
+                                    + " " + CarLinkServer.fdSummary());
                         } catch (Throwable t) {
                             log("cabin check failed: " + t);
                         }

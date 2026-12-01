@@ -26,34 +26,76 @@ final class TempFollower {
 
     static final int NONE = 0, MANUAL = 1, APPLY = 2;
 
+    /** a failed change (daemon restarting, car busy) is tried again this many times per control and drive */
+    static final int MAX_RETRIES = 3;
+
     static final class Result {
         final int type;
         final String control;                       // MANUAL: which seat or the wheel changed
         final List<ComfortPolicy.Action> actions;   // APPLY
+        final List<String> keys;                    // APPLY: the control each action is for
         final String summary;                       // APPLY
+        final String detail;                        // MANUAL: "was X, now Y"
 
-        Result(int type, String control, List<ComfortPolicy.Action> actions, String summary) {
+        Result(int type, String control, List<ComfortPolicy.Action> actions, List<String> keys, String summary,
+                String detail) {
             this.type = type;
             this.control = control;
             this.actions = actions;
+            this.keys = keys;
             this.summary = summary;
+            this.detail = detail;
         }
 
-        static final Result NOTHING = new Result(NONE, null, null, null);
+        static final Result NOTHING = new Result(NONE, null, null, null, null, null);
     }
 
     private Map<String, Integer> baseline;      // what the controls showed once Comfort's last change settled
-    private Map<String, Integer> lastDesired;   // what the thresholds asked for at Comfort's last change
+    private Map<String, Integer> lastDesired;   // what Comfort last put (or found) each control at
     private Map<String, Integer> candidate;
     private long candidateSince;
     private long graceUntil;
+    private final Map<String, Integer> stepFrom = new LinkedHashMap<String, Integer>();   // last APPLY: key -> before
+    private final Map<String, Integer> failures = new LinkedHashMap<String, Integer>();
+    private String event;   // something worth a log line since the last takeEvent()
 
     /** a new drive (or the option was just turned on): forget everything, wait for the car to settle */
     synchronized void restart(long now) {
         baseline = null;
         lastDesired = null;
         candidate = null;
+        stepFrom.clear();
+        failures.clear();
         graceUntil = now + GRACE_MS;
+    }
+
+    /**
+     * A change from the last APPLY didn't go through (a transient error): put that control back to what it was,
+     * so the next step tries again, up to {@link #MAX_RETRIES} times per control and drive.
+     */
+    synchronized void onStepFailed(String key) {
+        Integer before = stepFrom.get(key);
+        if (before == null || lastDesired == null) return;
+        Integer n = failures.get(key);
+        int tries = n == null ? 1 : n + 1;
+        failures.put(key, tries);
+        if (tries > MAX_RETRIES) {
+            note(describeControl(key) + ": giving up after " + MAX_RETRIES + " failed tries");
+            return;
+        }
+        lastDesired.put(key, before);
+        note(describeControl(key) + ": change failed, will try again (" + tries + "/" + MAX_RETRIES + ")");
+    }
+
+    /** the latest event for the log (a new plan, a step waiting to apply, a retry), or null; clears it */
+    synchronized String takeEvent() {
+        String e = event;
+        event = null;
+        return e;
+    }
+
+    private void note(String e) {
+        event = event == null ? e : event + "; " + e;
     }
 
     /** Comfort just changed some controls itself (start of drive, passenger boarding, Run Now, a follow step) */
@@ -82,7 +124,7 @@ final class TempFollower {
 
         if (baseline == null) {
             baseline = cur;
-            if (lastDesired == null && tempOk) lastDesired = desired(cfg, temp, metric, presence, caps);
+            if (lastDesired == null && tempOk) start(cfg, temp, metric, presence, caps, cur);
             return Result.NOTHING;
         }
 
@@ -92,13 +134,14 @@ final class TempFollower {
             if (was == null) {
                 baseline.put(e.getKey(), e.getValue());   // first time this control reads: just note it
             } else if (!was.equals(e.getValue())) {
-                return new Result(MANUAL, e.getKey(), null, null);
+                return new Result(MANUAL, e.getKey(), null, null, null,
+                        "was " + stateName(e.getKey(), was) + ", now " + stateName(e.getKey(), e.getValue()));
             }
         }
 
         if (!tempOk) return Result.NOTHING;
         if (lastDesired == null) {
-            lastDesired = desired(cfg, temp, metric, presence, caps);
+            start(cfg, temp, metric, presence, caps, cur);
             return Result.NOTHING;
         }
 
@@ -112,39 +155,85 @@ final class TempFollower {
             Integer keep = lastDesired.get(e.getKey());
             settled.put(e.getKey(), e.getValue().equals(a) || keep == null ? e.getValue() : keep);
         }
+        String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
         if (settled.equals(lastDesired)) {
+            if (candidate != null) note("back within the thresholds at " + label + ", nothing to change");
             candidate = null;
             return Result.NOTHING;
         }
         if (candidate == null || !candidate.equals(settled)) {
             candidate = settled;
             candidateSince = now;
+            note("at " + label + " the thresholds want " + diff(lastDesired, settled)
+                    + "; changing it if that holds for " + STABLE_MS / 1000 + " s");
             return Result.NOTHING;
         }
         if (now - candidateSince < STABLE_MS) return Result.NOTHING;
 
         List<ComfortPolicy.Action> actions = new ArrayList<ComfortPolicy.Action>();
+        List<String> keys = new ArrayList<String>();
         List<String> notes = new ArrayList<String>();
+        stepFrom.clear();
         for (Map.Entry<String, Integer> e : settled.entrySet()) {
             String k = e.getKey();
             int want = e.getValue();
             Integer before = lastDesired.get(k);
             Integer now0 = cur.get(k);
             if (before != null && before == want) continue;
+            if (before != null && now0 == null) {
+                // the control doesn't read right now: keep the old plan for it so the step isn't lost
+                e.setValue(before);
+                note(describeControl(k) + " doesn't read right now; trying again later");
+                continue;
+            }
             // only controls still where Comfort's last plan put them (a two-level rear seat reads 2 for High)
-            if (before == null || now0 == null || !same(k, now0, before)) continue;
+            if (before == null || !same(k, now0, before)) continue;
             if (same(k, now0, want)) continue;
             ComfortPolicy.Action a = action(k, want, now0);
             if (a != null) {
                 actions.add(a);
+                keys.add(k);
                 notes.add(describe(k, want));
+                stepFrom.put(k, before);
             }
         }
         lastDesired = settled;
         candidate = null;
         if (actions.isEmpty()) return Result.NOTHING;
+        return new Result(APPLY, null, actions, keys, "Outside now " + label + ": " + join(notes), null);
+    }
+
+    /**
+     * Follow just started (a new drive, or the option was turned on): what the controls are at now is the
+     * starting point, except where they already give at least what the thresholds ask for. So a seat that's off
+     * while it's already cold gets turned on, and a seat someone set higher than the thresholds is left alone.
+     */
+    private void start(ComfortConfig cfg, float temp, boolean metric,
+            OccupantSignalProbe.PassengerPresence presence, OccupantSignalProbe.SeatCapabilities caps,
+            Map<String, Integer> cur) {
+        Map<String, Integer> want = desired(cfg, temp, metric, presence, caps);
+        lastDesired = startingPoint(want, cur);
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
-        return new Result(APPLY, null, actions, "Outside now " + label + ": " + join(notes));
+        String pending = diff(lastDesired, want);
+        note("following from " + label + ": " + states(cur)
+                + (pending.isEmpty() ? "" : "; the thresholds want " + pending));
+    }
+
+    static Map<String, Integer> startingPoint(Map<String, Integer> want, Map<String, Integer> cur) {
+        Map<String, Integer> out = new LinkedHashMap<String, Integer>();
+        for (Map.Entry<String, Integer> e : want.entrySet()) {
+            String k = e.getKey();
+            int w = e.getValue();
+            Integer c = cur.get(k);
+            out.put(k, c == null || same(k, c, w) || covers(c, w) ? w : c);
+        }
+        return out;
+    }
+
+    /** {@code have} gives at least what {@code want} asks for (when it asks for nothing, anything will do) */
+    static boolean covers(int have, int want) {
+        if (want == 0) return true;
+        return want > 0 ? have >= want : have <= want;
     }
 
     // ---- what the thresholds and seat policies ask for at a temperature ----
@@ -239,6 +328,33 @@ final class TempFollower {
         if ("wheel".equals(k)) return "wheel " + (want == 1 ? "on" : "off");
         if (want == 0) return who + " off";
         return who + (want > 0 ? " heat " : " vent ") + ComfortPolicy.levelName(Math.abs(want));
+    }
+
+    static String describeControl(String k) {
+        return "wheel".equals(k) ? "wheel" : k.replace('_', ' ') + " seat";
+    }
+
+    static String stateName(String k, int v) {
+        if ("wheel".equals(k)) return v == 1 ? "on" : "off";
+        if (v == 0) return "off";
+        return (v > 0 ? "heat " : "vent ") + ComfortPolicy.levelName(Math.abs(v));
+    }
+
+    /** "driver heat low, wheel off" */
+    private static String states(Map<String, Integer> m) {
+        List<String> parts = new ArrayList<String>();
+        for (Map.Entry<String, Integer> e : m.entrySet()) parts.add(describe(e.getKey(), e.getValue()));
+        return parts.isEmpty() ? "no seat or wheel reads" : join(parts);
+    }
+
+    /** the controls whose value differs, as "wheel on, driver heat low" */
+    private static String diff(Map<String, Integer> from, Map<String, Integer> to) {
+        List<String> parts = new ArrayList<String>();
+        for (Map.Entry<String, Integer> e : to.entrySet()) {
+            Integer f = from.get(e.getKey());
+            if (f == null || !same(e.getKey(), f, e.getValue())) parts.add(describe(e.getKey(), e.getValue()));
+        }
+        return join(parts);
     }
 
     private static String join(List<String> parts) {

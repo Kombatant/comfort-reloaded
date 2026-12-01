@@ -7,8 +7,10 @@ import android.os.SystemClock;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.FileReader;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -102,6 +104,9 @@ final class CarLinkServer {
                 WelcomeDaemon.log("carlink accept recovered after " + failures + " failures");
                 failures = 0;
             }
+            adoptAcceptedFd(s);
+            int n = accepted.incrementAndGet();
+            if (n % FD_CHECK_EVERY == 0) checkFds(n);
             if (clients.incrementAndGet() > MAX_CLIENTS) {
                 clients.decrementAndGet();
                 reply(s, 75, "busy");
@@ -120,6 +125,114 @@ final class CarLinkServer {
             w.setDaemon(true);
             w.start();
         }
+    }
+
+    // ---- accepted sockets and file descriptors ----
+
+    /** look at the descriptor count every Nth connection (the app makes ~3 per poll) */
+    static final int FD_CHECK_EVERY = 64;
+    /** restart cleanly this close to the limit rather than wait for accept() to fail */
+    static final int FD_HEADROOM = 64;
+    static final int FD_LIMIT_DEFAULT = 1024;
+
+    private final AtomicInteger accepted = new AtomicInteger();
+    private int lastLoggedFds = -1;
+
+    private static Field socketImplField;
+    private static Field fdOwnedField;
+    private static boolean adoptLogged;
+
+    /**
+     * Android 4.4.2's {@code LocalSocketImpl.accept()} doesn't set {@code mFdCreatedInternally} on the accepted
+     * socket, so {@code close()} only forgets its descriptor instead of closing it (fixed in 4.4.3). Every
+     * connection from the app leaked one descriptor, and after ~1000 of them (14-19 minutes) accept() failed with
+     * "Too many open files". Set the flag the way 4.4.3 does, so close() really closes it.
+     */
+    static void adoptAcceptedFd(LocalSocket s) {
+        try {
+            Field implF = socketImplField;
+            if (implF == null) {
+                implF = LocalSocket.class.getDeclaredField("impl");
+                implF.setAccessible(true);
+                socketImplField = implF;
+            }
+            Object impl = implF.get(s);
+            if (impl == null) return;
+            Field ownedF = fdOwnedField;
+            if (ownedF == null) {
+                ownedF = impl.getClass().getDeclaredField("mFdCreatedInternally");
+                ownedF.setAccessible(true);
+                fdOwnedField = ownedF;
+            }
+            boolean owned = ownedF.getBoolean(impl);
+            if (!owned) ownedF.setBoolean(impl, true);
+            if (!adoptLogged) {
+                adoptLogged = true;
+                WelcomeDaemon.log(owned
+                        ? "carlink: this firmware closes accepted sockets itself"
+                        : "carlink: firmware doesn't close accepted sockets (Android 4.4.2 bug); closing them ourselves");
+            }
+        } catch (Throwable t) {
+            if (!adoptLogged) {
+                // no such field: a firmware without the ownership flag closes every socket it has
+                adoptLogged = true;
+                WelcomeDaemon.log("carlink: socket ownership flag not found (" + t + ")");
+            }
+        }
+    }
+
+    private void checkFds(int connections) {
+        int fds = openFds();
+        if (fds < 0) return;
+        int limit = fdLimit();
+        if (fds >= limit - FD_HEADROOM) {
+            WelcomeDaemon.log("carlink: " + fds + " of " + limit + " file descriptors in use after " + connections
+                    + " connections; restarting comfortd before it runs out");
+            System.exit(1);   // NEMESIS restarts comfortd (mode=restart)
+        }
+        if (lastLoggedFds < 0 || connections == 1024 || fds - lastLoggedFds >= 16) {
+            WelcomeDaemon.log("carlink: " + connections + " connections, fds=" + fds + "/" + limit);
+            lastLoggedFds = fds;
+        }
+    }
+
+    /** the daemon's open file descriptors, or -1 when /proc can't be read */
+    static int openFds() {
+        String[] l = new File("/proc/self/fd").list();
+        return l == null ? -1 : l.length;
+    }
+
+    private static int fdLimit = -1;
+
+    static synchronized int fdLimit() {
+        if (fdLimit < 0) {
+            int n = parseFdLimit(ComfortPolicy.readSmallTextFile("/proc/self/limits"));
+            fdLimit = n > 0 ? n : FD_LIMIT_DEFAULT;
+        }
+        return fdLimit;
+    }
+
+    /** the soft limit from a /proc/self/limits text ("Max open files  1024  4096  files"), -1 if absent */
+    static int parseFdLimit(String limits) {
+        if (limits == null) return -1;
+        String[] lines = limits.split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (!line.startsWith("Max open files")) continue;
+            String[] f = line.substring("Max open files".length()).trim().split("\\s+");
+            try {
+                return Integer.parseInt(f[0]);
+            } catch (Throwable e) {
+                return -1;   // "unlimited"
+            }
+        }
+        return -1;
+    }
+
+    /** "fds=N/limit" for the daemon's log lines */
+    static String fdSummary() {
+        int n = openFds();
+        return n < 0 ? "fds=?" : "fds=" + n + "/" + fdLimit();
     }
 
     private void handle(LocalSocket s) {
@@ -175,6 +288,13 @@ final class CarLinkServer {
             if (probe != null) probe.onWake();
             return r(0, "ok");
         }
+        if ("note".equals(op)) {
+            // a line from the app (follow-mode decisions, drive state) for comfortd.log, which owners can send in
+            if (a.length != 2) return r(2, "note <text>");
+            if (!noteAllowed(System.nanoTime() / 1000000L)) return r(0, "ok (rate-limited)");
+            WelcomeDaemon.log("app: " + clip(a[1], NOTE_MAX_CHARS));
+            return r(0, "ok");
+        }
         if ("setting-get".equals(op)) return r(0, settings.get().toString());
         if ("setting-set".equals(op)) {
             if (a.length != 2) return r(2, "setting-set <json object>");
@@ -183,6 +303,25 @@ final class CarLinkServer {
             return r(0, "ok");
         }
         return r(2, "unknown op " + op);
+    }
+
+    static final int NOTE_MAX_CHARS = 300;
+    static final int NOTES_PER_MINUTE = 30;
+    private long noteWindowStart;
+    private int notesInWindow;
+
+    /** at most {@link #NOTES_PER_MINUTE} app lines a minute, so a misbehaving app can't flood the log */
+    synchronized boolean noteAllowed(long now) {
+        if (now - noteWindowStart >= 60000L) {
+            noteWindowStart = now;
+            notesInWindow = 0;
+        }
+        return ++notesInWindow <= NOTES_PER_MINUTE;
+    }
+
+    static String clip(String s, int max) {
+        String one = s.replace('\n', ' ').replace('\r', ' ');
+        return one.length() <= max ? one : one.substring(0, max) + "...";
     }
 
     private static String[] r(int code, String text) {

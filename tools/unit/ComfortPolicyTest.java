@@ -184,6 +184,21 @@ public final class ComfortPolicyTest {
         check("hv.ready=1 with gear.park=0 IS confirmed out of Park", true,
                 ComfortPolicy.isConfirmedOutOfPark(state("hv.ready", "1", "gear.park", "0")));
 
+        // a PHEV driving with the engine on: hv.ready isn't 1, but ignition is ON and it's out of Park
+        check("PHEV driving (hv.ready=0, ign on, out of P) is an active session", true,
+                ComfortPolicy.isActiveClimateSession(state("hv.ready", "0", "gear.park", "0"), false, 1));
+        check("... also with hv.ready unreadable", true,
+                ComfortPolicy.isActiveClimateSession(state("hv.ready", "-", "gear.park", "0"), true, 1));
+        check("out of P but ignition off is not", false,
+                ComfortPolicy.isActiveClimateSession(state("hv.ready", "0", "gear.park", "0"), true, 0));
+        check("ignition unknown out of P is not", false,
+                ComfortPolicy.isActiveClimateSession(state("hv.ready", "0", "gear.park", "0"), true, -1));
+        check("ignition on, gear unknown, screen off is not", false,
+                ComfortPolicy.isActiveClimateSession(state("hv.ready", "0", "gear.park", "-"), false, 1));
+        ComfortPolicy.DriveTracker phev = new ComfortPolicy.DriveTracker();
+        check("a drive the app first sees out of P still gets start climate", true,
+                phev.shouldTrigger(state("hv.ready", "0", "gear.park", "0"), false, 1));
+
         // 11. LoopbackServer + LoopbackClient round-trip for OCCUPANCY, CABIN_STATE, SeatCapabilities & WAKE
         final Map<String, String> liveSignals = new LinkedHashMap<String, String>();
         liveSignals.put("HSCAN.getOccupancy", "2");
