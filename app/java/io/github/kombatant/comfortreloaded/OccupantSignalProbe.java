@@ -959,7 +959,8 @@ public final class OccupantSignalProbe {
                 BoundService hscan = null;
                 Throwable hscanError = null;
                 // the shared loader: this runs again every 5 s while HSCAN is missing, and a new
-                // PathClassLoader per pass leaked file descriptors until the car link died
+                // PathClassLoader per pass would leak classes and descriptors (Dalvik never frees
+                // loaders); the car link's real fd leak was elsewhere, see CarLinkServer.adoptAcceptedFd
                 ClassLoader hcanLoader = HcanJar.loader();
                 try {
                     Class<?> adapter = Class.forName(

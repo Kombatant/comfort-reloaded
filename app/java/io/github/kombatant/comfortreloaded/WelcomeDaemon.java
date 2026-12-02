@@ -74,6 +74,10 @@ public final class WelcomeDaemon {
             refreshSettings(false);
 
             long now = SystemClock.elapsedRealtime();
+            // before the silent-standby skip: the app needs the link even while parked
+            if (CarLinkServer.bindRetryDue(activeServer != null, now, lastBindAttemptMs)) {
+                tryBindCarLink(now);
+            }
             long gap = currentSleepGap();
             boolean gapWoke = gap - lastSleepGap >= 3000L;
             lastSleepGap = gap;
@@ -347,12 +351,45 @@ public final class WelcomeDaemon {
         CarCommands cmds = new CarCommands(c);
         car = c;
         commands = cmds;
+        pendingServer = new CarLinkServer(c, cmds, settings, probe);
+        tryBindCarLink(SystemClock.elapsedRealtime());
+    }
+
+    /** built once in startProbeServer and bound by tryBindCarLink; activeServer is set once it's listening */
+    private static CarLinkServer pendingServer;
+    private static long lastBindAttemptMs;
+    private static int bindFailures;
+
+    /**
+     * Binds the car link socket. If the name is still held (an old comfortd not yet gone during an update or
+     * restart), the main loop calls this again every {@link CarLinkServer#BIND_RETRY_MS} until it works, with
+     * the same probe / commands, so the startup notice's once-per-start state is kept. Main thread only;
+     * synchronized so a retry can never start a second server.
+     */
+    private static synchronized void tryBindCarLink(long now) {
+        CarLinkServer srv = pendingServer;
+        if (srv == null || activeServer != null) return;
+        lastBindAttemptMs = now;
         try {
-            CarLinkServer srv = new CarLinkServer(c, cmds, settings, probe);
             srv.start();
-            activeServer = srv;
-            log("car link listening on @" + CarLink.SOCKET_NAME);
-            final OccupantSignalProbe p = probe;
+        } catch (Throwable t) {
+            bindFailures++;
+            if (CarLinkServer.logBindFailure(bindFailures)) {
+                log("car link unavailable (" + bindFailures + "x): " + t
+                        + (bindFailures == 1 ? "; retrying every " + CarLinkServer.BIND_RETRY_MS / 1000 + " s" : ""));
+            }
+            return;
+        }
+        activeServer = srv;
+        log("car link listening on @" + CarLink.SOCKET_NAME
+                + (bindFailures > 0 ? " (bound after " + bindFailures + " failed attempts)" : ""));
+        bindFailures = 0;
+        startCabinDiag(activeProbe);
+    }
+
+    private static void startCabinDiag(final OccupantSignalProbe p) {
+        if (p == null) return;
+        try {
             Thread diag = new Thread("ComfortCabinDiag") {
                 @Override
                 public void run() {
@@ -373,7 +410,7 @@ public final class WelcomeDaemon {
             diag.setDaemon(true);
             diag.start();
         } catch (Throwable t) {
-            log("car link unavailable: " + t);
+            log("cabin check unavailable: " + t);
         }
     }
 

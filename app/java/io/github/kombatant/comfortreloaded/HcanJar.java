@@ -7,8 +7,9 @@ import java.io.File;
  * and its AIDL stubs), shared by {@link GenFiveCar} and the cabin probe.
  *
  * Dalvik never unloads a class loader that has defined classes, and each one keeps the jar and its dex
- * open. Making one per lookup therefore leaks file descriptors until the daemon hits its limit and
- * {@link CarLinkServer} can no longer accept connections ("Too many open files"). So it is made once, here.
+ * open, so a loader per lookup would pile up classes and file descriptors for the life of the daemon.
+ * It is made once, here, as a precaution. (The "Too many open files" that killed the car link on 0.3.0-0.3.3
+ * was not this loader but Android 4.4.2's accepted-socket leak, see {@link CarLinkServer#adoptAcceptedFd}.)
  */
 final class HcanJar {
     static final String PATH = "/system/framework/com.hkmc.ext.hcan.jar";
@@ -47,7 +48,7 @@ final class HcanJar {
                 l = base;
             }
         }
-        // cached even on failure: trying again on every lookup is exactly what leaked descriptors
+        // cached even on failure: trying again on every lookup would make a new loader each time
         loader = l;
         return l;
     }

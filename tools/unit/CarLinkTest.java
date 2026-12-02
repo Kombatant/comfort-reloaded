@@ -286,6 +286,14 @@ public final class CarLinkTest {
         check("accept: brief failures aren't fatal", false, CarLinkServer.giveUpOnAccept(20, 29000L));
         check("accept: 30 s of failures -> restart", true, CarLinkServer.giveUpOnAccept(31, 30000L));
 
+        // ---- bind retry: a name still held at startup is retried every 3 s, quietly, until bound ----
+        check("bind: not due right after a failure", false, CarLinkServer.bindRetryDue(false, 10000L, 9000L));
+        check("bind: due 3 s after a failure", true, CarLinkServer.bindRetryDue(false, 12000L, 9000L));
+        check("bind: never once bound", false, CarLinkServer.bindRetryDue(true, 99000L, 9000L));
+        check("bind log 1st failure", true, CarLinkServer.logBindFailure(1));
+        check("bind log skips 2nd", false, CarLinkServer.logBindFailure(2));
+        check("bind log every 100th", true, CarLinkServer.logBindFailure(100));
+
         System.out.println(failures == 0 ? "PASS CarLinkTest" : "FAILED " + failures);
         if (failures != 0) System.exit(1);
     }

@@ -49,8 +49,14 @@ final class CarLinkServer {
         return last == 0L ? Long.MAX_VALUE : Math.max(0L, SystemClock.elapsedRealtime() - last);
     }
 
-    void start() throws Exception {
-        server = new LocalServerSocket(CarLink.SOCKET_NAME);
+    /**
+     * Binds the socket and starts the accept thread. Throws if the name can't be bound (e.g. an old comfortd
+     * still holds it); the caller may call it again later. Once it has succeeded, further calls do nothing.
+     */
+    synchronized void start() throws Exception {
+        if (server != null) return;
+        LocalServerSocket s = new LocalServerSocket(CarLink.SOCKET_NAME);
+        server = s;
         Thread t = new Thread("ComfortCarLink") {
             @Override
             public void run() {
@@ -58,7 +64,32 @@ final class CarLinkServer {
             }
         };
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (Throwable e) {
+            // don't keep the name bound with nobody accepting, or every later bind would fail too
+            server = null;
+            try {
+                s.close();
+            } catch (Throwable ignored) {
+            }
+            throw e instanceof Exception ? (Exception) e : new RuntimeException(e);
+        }
+    }
+
+    /** while the car link isn't bound, WelcomeDaemon tries again this often (from its main loop) */
+    static final long BIND_RETRY_MS = 3000L;
+    /** while binding keeps failing, log the 1st failure and then every Nth (~5 min apart) */
+    static final int BIND_LOG_EVERY = 100;
+
+    /** whether a bind attempt is due: never once bound, otherwise every {@link #BIND_RETRY_MS} */
+    static boolean bindRetryDue(boolean bound, long now, long lastAttemptMs) {
+        return !bound && now - lastAttemptMs >= BIND_RETRY_MS;
+    }
+
+    /** whether to log failed bind attempt number {@code failures} (1-based) */
+    static boolean logBindFailure(int failures) {
+        return failures == 1 || failures % BIND_LOG_EVERY == 0;
     }
 
     /** a stuck accept() (e.g. out of file descriptors) is not retried forever: after this, the daemon exits */
