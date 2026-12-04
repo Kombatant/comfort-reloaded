@@ -139,11 +139,18 @@ final class TempFollower {
             }
         }
 
-        if (!tempOk) return Result.NOTHING;
+        if (!tempOk) {
+            candidate = null;   // a gap in the temperature doesn't count towards the minute
+            return Result.NOTHING;
+        }
         if (lastDesired == null) {
             start(cfg, temp, metric, presence, caps, cur);
             return Result.NOTHING;
         }
+
+        // a control with no plan yet (it didn't read when follow started, or it was just switched on in the
+        // settings) starts from what it shows now, like at the start
+        takeOn(desired(cfg, temp, metric, presence, caps), cur);
 
         // what the thresholds want, with a margin either way so a hovering reading changes nothing
         float m = metric ? 1f : 2f;
@@ -153,7 +160,8 @@ final class TempFollower {
         for (Map.Entry<String, Integer> e : below.entrySet()) {
             Integer a = above.get(e.getKey());
             Integer keep = lastDesired.get(e.getKey());
-            settled.put(e.getKey(), e.getValue().equals(a) || keep == null ? e.getValue() : keep);
+            if (keep == null) continue;   // never read yet: nothing to step from
+            settled.put(e.getKey(), e.getValue().equals(a) ? e.getValue() : keep);
         }
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
         if (settled.equals(lastDesired)) {
@@ -179,15 +187,15 @@ final class TempFollower {
             int want = e.getValue();
             Integer before = lastDesired.get(k);
             Integer now0 = cur.get(k);
-            if (before != null && before == want) continue;
-            if (before != null && now0 == null) {
+            if (before == want) continue;
+            if (now0 == null) {
                 // the control doesn't read right now: keep the old plan for it so the step isn't lost
                 e.setValue(before);
                 note(describeControl(k) + " doesn't read right now; trying again later");
                 continue;
             }
             // only controls still where Comfort's last plan put them (a two-level rear seat reads 2 for High)
-            if (before == null || !same(k, now0, before)) continue;
+            if (!same(k, now0, before)) continue;
             if (same(k, now0, want)) continue;
             ComfortPolicy.Action a = action(k, want, now0);
             if (a != null) {
@@ -205,18 +213,27 @@ final class TempFollower {
 
     /**
      * Follow just started (a new drive, or the option was turned on): what the controls are at now is the
-     * starting point, except where they already give at least what the thresholds ask for. So a seat that's off
+     * starting point (one that doesn't read gets its starting point when it first does), except where they already give at least what the thresholds ask for. So a seat that's off
      * while it's already cold gets turned on, and a seat someone set higher than the thresholds is left alone.
      */
     private void start(ComfortConfig cfg, float temp, boolean metric,
             OccupantSignalProbe.PassengerPresence presence, OccupantSignalProbe.SeatCapabilities caps,
             Map<String, Integer> cur) {
         Map<String, Integer> want = desired(cfg, temp, metric, presence, caps);
-        lastDesired = startingPoint(want, cur);
+        lastDesired = new LinkedHashMap<String, Integer>();
+        takeOn(want, cur);
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
         String pending = diff(lastDesired, want);
         note("following from " + label + ": " + states(cur)
                 + (pending.isEmpty() ? "" : "; the thresholds want " + pending));
+    }
+
+    /** give each wanted control that reads and has no plan yet its starting point */
+    private void takeOn(Map<String, Integer> want, Map<String, Integer> cur) {
+        for (Map.Entry<String, Integer> e : startingPoint(want, cur).entrySet()) {
+            String k = e.getKey();
+            if (cur.containsKey(k) && !lastDesired.containsKey(k)) lastDesired.put(k, e.getValue());
+        }
     }
 
     static Map<String, Integer> startingPoint(Map<String, Integer> want, Map<String, Integer> cur) {

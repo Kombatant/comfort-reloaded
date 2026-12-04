@@ -230,6 +230,38 @@ public final class TempFollowerTest {
         r = f.tick(c, back, -6f, true, NOBODY, CAPS, t += 61000);
         check("... and set once it reads again", "seat_heat driver high", acts(r));
 
+        // ---- the wheel doesn't read when follow starts in the cold: turned on once it does ----
+        f = new TempFollower();
+        f.restart(0);
+        Map<String, String> late = car(1, 0, 1, 0, 0);
+        late.put("wheel_heat", "-");
+        f.tick(c, late, 5f, true, NOBODY, CAPS, t = 16000);
+        check("unread wheel: nothing to do yet", TempFollower.NONE, f.tick(c, late, 5f, true, NOBODY, CAPS, t += 61000).type);
+        f.tick(c, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t += 61000);
+        check("... reads off later: turned on", "wheel_heat on", acts(r));
+
+        // ---- the wheel switch turned on mid-drive while cold ----
+        f = new TempFollower();
+        f.restart(0);
+        ComfortConfig noWheelCfg = c.withWheelEnabled(false);
+        f.tick(noWheelCfg, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t = 16000);
+        f.tick(noWheelCfg, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t += 3000);
+        f.tick(c, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, car(1, 0, 1, 0, 0), 5f, true, NOBODY, CAPS, t += 61000);
+        check("wheel switched on mid-drive: turned on", "wheel_heat on", acts(r));
+
+        // ---- the temperature drops out during the minute: the wait starts again ----
+        f = new TempFollower();
+        f.restart(0);
+        Map<String, String> warm = car(0, 0, 0, 0, 0);
+        f.tick(c, warm, 20f, true, NOBODY, CAPS, t = 16000);
+        f.tick(c, warm, 5f, true, NOBODY, CAPS, t += 3000);
+        f.tick(c, warm, Float.NaN, true, NOBODY, CAPS, t += 3000);
+        check("temperature back after a gap: waits again", TempFollower.NONE, f.tick(c, warm, 5f, true, NOBODY, CAPS, t += 61000).type);
+        r = f.tick(c, warm, 5f, true, NOBODY, CAPS, t += 61000);
+        check("... then steps", "seat_heat driver low; seat_heat rear_left low; wheel_heat on", acts(r));
+
         // ---- starting point: what the controls already give ----
         Map<String, Integer> want = new java.util.LinkedHashMap<String, Integer>();
         want.put("driver", 1);
