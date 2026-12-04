@@ -45,7 +45,7 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
 - **ccNC-style screen.** Full screen, with a category list (Overview, Seats & Wheel, Thresholds, Startup
   Notice) and the seats drawn as in ccNC's seat pop-up. With
   [ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w) installed it follows your ccNC theme, accent,
-  wallpaper and fonts; without it, it uses the ccNC Nebula colours and the system font.
+  wallpaper and fonts, including installed theme packs and their fonts; without it, it uses the ccNC Nebula colours and the system font.
 
 ## Requirements
 
