@@ -45,7 +45,8 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
 - **ccNC-style screen.** Full screen, with a category list (Overview, Seats & Wheel, Thresholds, Startup
   Notice) and the seats drawn as in ccNC's seat pop-up. With
   [ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w) installed it follows your ccNC theme, accent,
-  wallpaper and fonts, including installed theme packs and their fonts; without it, it uses the ccNC Nebula colours and the system font.
+  wallpaper and fonts, including installed theme packs and their fonts, and shows ccNC's seat and wheel icons;
+  without it, it uses the ccNC Nebula colours, the system font and its own line icons.
 
 ## Requirements
 
@@ -75,5 +76,7 @@ NEMESIS won't install Comfort Reloaded next to packages that also drive the seat
 - **[NEMESIS](https://github.com/xwtk/hmg_nemesis)**: the package format and service manager, and
   `tools/make_nemesis_package.py`. AGPL-3.0.
 
-Comfort Reloaded is licensed under the **GNU AGPL-3.0** (see `LICENSE`). It isn't affiliated with or endorsed
-by Hyundai, Kia, Genesis or Mobis.
+Comfort Reloaded is licensed under the **GNU AGPL-3.0** (see `LICENSE`); the licence notices of the projects
+above are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Hyundai and Kia artwork and fonts (ccNC's
+icons, wallpapers and fonts) aren't included: with ccNC installed, they're read from the ccNC apps on the car.
+Comfort Reloaded isn't affiliated with or endorsed by Hyundai, Kia, Genesis or Mobis.

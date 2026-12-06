@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -30,6 +29,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -37,7 +37,8 @@ import java.util.Locale;
 /**
  * ccNC-style views for Comfort's screen, drawn on Canvas so they look the same on any Gen5W firmware.
  * The background, top bar and pill switch follow ccnc-gen5w's dev.ccnc.common Bg / Chrome / Widgets.Switch
- * (MIT License, Copyright (c) 2026 Jacob Pantuso); the seat cells follow its seat pop-up.
+ * (MIT License, Copyright (c) 2026 Jacob Pantuso; full notice in THIRD_PARTY_NOTICES.md); the seat cells follow
+ * its seat pop-up, with ccNC's seat / wheel icons taken from the installed ccNC Climate app (see {@link #icon}).
  */
 final class CcncViews {
     private CcncViews() {}
@@ -271,12 +272,14 @@ final class CcncViews {
     // ---- line glyphs (24-unit viewport, thin strokes like ccNC's icons) ----
 
     static final class Glyph extends Drawable {
-        static final int BACK = 4, HOME = 5, MINUS = 6, PLUS = 7;
+        /** the seat glyphs face right (heat / fan on the right of the seat): the car's left side; mirror for the right */
+        static final int SEAT_HEAT = 1, SEAT_VENT = 2, WHEEL_HEAT = 3, BACK = 4, HOME = 5, MINUS = 6, PLUS = 7;
         private final int kind;
         private final float stroke;
         private final int color;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        private final RectF r = new RectF();
 
         Glyph(int kind, int color, float strokePx) {
             this.kind = kind;
@@ -299,6 +302,27 @@ final class CcncViews {
             p.setStrokeJoin(Paint.Join.ROUND);
             path.reset();
             switch (kind) {
+                case SEAT_HEAT:
+                case SEAT_VENT:
+                    seat(c, s, -2.5f);
+                    if (kind == SEAT_HEAT) {
+                        wave(c, s, 15.0f, 3.5f, 10.5f);
+                        wave(c, s, 18.0f, 3.5f, 10.5f);
+                        wave(c, s, 21.0f, 3.5f, 10.5f);
+                    } else {
+                        fan(c, s, 18.2f, 7.2f, 3.6f);
+                    }
+                    break;
+                case WHEEL_HEAT:
+                    c.drawCircle(12f * s, 15f * s, 7f * s, p);
+                    c.drawCircle(12f * s, 15f * s, 2f * s, p);
+                    c.drawLine(5.2f * s, 14.2f * s, 10f * s, 14.8f * s, p);
+                    c.drawLine(18.8f * s, 14.2f * s, 14f * s, 14.8f * s, p);
+                    c.drawLine(12f * s, 17f * s, 12f * s, 21.8f * s, p);
+                    wave(c, s, 9f, 1.5f, 6.0f);
+                    wave(c, s, 12f, 1.5f, 6.0f);
+                    wave(c, s, 15f, 1.5f, 6.0f);
+                    break;
                 case BACK:
                     path.moveTo(15f * s, 4.5f * s);
                     path.lineTo(7.5f * s, 12f * s);
@@ -326,6 +350,51 @@ final class CcncViews {
                     break;
             }
             c.restore();
+        }
+
+        /** a side-view car seat (headrest, backrest, cushion), shifted left by dx to make room for heat / fan */
+        private void seat(Canvas c, float s, float dx) {
+            float x = dx;
+            r.set((7.2f + x) * s, 1.8f * s, (11.2f + x) * s, 5.0f * s);
+            c.drawRoundRect(r, 1.4f * s, 1.4f * s, p);
+            path.moveTo((7.6f + x) * s, 6.6f * s);
+            path.lineTo((5.8f + x) * s, 15.6f * s);
+            path.quadTo((5.4f + x) * s, 18.0f * s, (7.8f + x) * s, 18.0f * s);
+            path.lineTo((16.2f + x) * s, 18.0f * s);
+            path.quadTo((18.0f + x) * s, 18.0f * s, (18.0f + x) * s, 16.4f * s);
+            path.quadTo((18.0f + x) * s, 14.6f * s, (16.2f + x) * s, 14.6f * s);
+            path.lineTo((9.6f + x) * s, 14.6f * s);
+            path.lineTo((11.0f + x) * s, 7.4f * s);
+            path.quadTo((11.2f + x) * s, 6.2f * s, (10.0f + x) * s, 6.2f * s);
+            path.quadTo((8.0f + x) * s, 6.2f * s, (7.6f + x) * s, 6.6f * s);
+            c.drawPath(path, p);
+            path.reset();
+            c.drawLine((8.5f + x) * s, 18.0f * s, (7.5f + x) * s, 21.5f * s, p);
+            c.drawLine((15.5f + x) * s, 18.0f * s, (16.5f + x) * s, 21.5f * s, p);
+        }
+
+        private void wave(Canvas c, float s, float x, float top, float bottom) {
+            Path w = new Path();
+            float h = (bottom - top) / 3f;
+            w.moveTo(x * s, bottom * s);
+            w.quadTo((x - 1.1f) * s, (bottom - h * 0.5f) * s, x * s, (bottom - h) * s);
+            w.quadTo((x + 1.1f) * s, (bottom - h * 1.5f) * s, x * s, (bottom - 2 * h) * s);
+            w.quadTo((x - 1.1f) * s, (bottom - h * 2.5f) * s, x * s, top * s);
+            c.drawPath(w, p);
+        }
+
+        private void fan(Canvas c, float s, float cx, float cy, float rad) {
+            c.drawCircle(cx * s, cy * s, 0.8f * s, p);
+            for (int i = 0; i < 3; i++) {
+                double a = Math.toRadians(-90 + i * 120);
+                float bx = (float) (cx + Math.cos(a) * rad), by = (float) (cy + Math.sin(a) * rad);
+                double a2 = a + Math.toRadians(70);
+                float tx = (float) (cx + Math.cos(a2) * rad * 0.9), ty = (float) (cy + Math.sin(a2) * rad * 0.9);
+                Path blade = new Path();
+                blade.moveTo(cx * s, cy * s);
+                blade.quadTo(bx * s, by * s, tx * s, ty * s);
+                c.drawPath(blade, p);
+            }
         }
 
         @Override
@@ -495,25 +564,65 @@ final class CcncViews {
         return t;
     }
 
-    // ---- seat / wheel icons: bitmaps in res/drawable-nodpi (cropped to the artwork), tinted at draw time ----
+    // ---- seat / wheel icons: ccNC's, borrowed from the installed ccNC Climate app at run time ----
+    // They're Hyundai/Kia artwork (ccNC takes them from a ccNC firmware image, outside its MIT licence), so
+    // Comfort doesn't ship them, like the fonts and wallpapers in CcncLook. Without ccNC: Comfort's own Glyph.
 
     static final int ICON_SEAT_HEAT = 0, ICON_SEAT_VENT = 1, ICON_WHEEL_HEAT = 2;
-    private static final String[] ICON_NAMES = {
-            "seat_heat_left", "seat_heat_right", "seat_vent_left", "seat_vent_right", "wheel_heat" };
-    private static final Bitmap[] icons = new Bitmap[ICON_NAMES.length];
-    private static final boolean[] iconTried = new boolean[ICON_NAMES.length];
+    /** ccNC Climate's assets, by Comfort's left / right side: ccNC's "_r" seats have the heat / fan on the right
+     *  of the seat (towards the middle from the car's left side), so the left side uses them */
+    private static final String[] ICON_ASSETS = {
+            "clm_ic_seat_heat_r", "clm_ic_seat_heat_l", "clm_ic_seat_vent_r", "clm_ic_seat_vent_l", "clm_ic_sw_heat" };
+    /** the seat icons are in ccNC Climate only; the wheel's is also in Home */
+    private static final String[] ICON_PACKAGES = { "dev.ccnc.climate", "dev.ccnc.home" };
+    private static final Bitmap[] icons = new Bitmap[ICON_ASSETS.length];
+    private static final boolean[] iconTried = new boolean[ICON_ASSETS.length];
 
-    /** by the seat's side of the car: left-side icons have the heat / fan on the right of the seat (towards the
-     *  middle), right-side ones are mirrored; null if missing */
+    /** ccNC's icon for the seat's side of the car (left: heat / fan towards the middle), cropped to the
+     *  artwork; null when ccNC isn't installed or doesn't have it */
     static synchronized Bitmap icon(Context c, int kind, boolean rightSide) {
         int i = kind == ICON_WHEEL_HEAT ? 4 : kind * 2 + (rightSide ? 1 : 0);
         if (!iconTried[i]) {
             iconTried[i] = true;
-            Resources res = c.getResources();
-            int id = res.getIdentifier(ICON_NAMES[i], "drawable", c.getPackageName());
-            if (id != 0) icons[i] = BitmapFactory.decodeResource(res, id);
+            icons[i] = borrowIcon(c, "ccnc/climate/" + ICON_ASSETS[i] + ".png");
         }
         return icons[i];
+    }
+
+    private static Bitmap borrowIcon(Context c, String path) {
+        for (String pkg : ICON_PACKAGES) {
+            InputStream in = null;
+            try {
+                in = c.createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY).getAssets().open(path);
+                Bitmap b = trim(BitmapFactory.decodeStream(in));
+                if (b != null) return b;
+            } catch (Throwable ignored) {
+            } finally {
+                if (in != null) try { in.close(); } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    /** the bitmap without its transparent margin, so the icons are sized by their drawing; null if empty */
+    private static Bitmap trim(Bitmap b) {
+        if (b == null) return null;
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        int left = w, top = h, right = -1, bottom = -1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if ((px[y * w + x] >>> 24) == 0) continue;
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                bottom = y;
+            }
+        }
+        if (right < 0) return null;
+        if (left == 0 && top == 0 && right == w - 1 && bottom == h - 1) return b;
+        return Bitmap.createBitmap(b, left, top, right - left + 1, bottom - top + 1);
     }
 
     // ---- seat cell: as in ccNC's seat pop-up (icon, three level bars, outlined in heat / vent colour) ----
@@ -528,6 +637,7 @@ final class CcncViews {
         private final boolean wheel;
         private boolean rightSide;
         private int tint;
+        private Glyph glyph;
         private int mode = IDLE, level;
         private boolean known;
         private String badgeText = "";
@@ -593,15 +703,31 @@ final class CcncViews {
 
             int kind = wheel ? ICON_WHEEL_HEAT : mode == VENTING ? ICON_SEAT_VENT : ICON_SEAT_HEAT;
             Bitmap icon = icon(getContext(), kind, rightSide);
+            float cy = h - 62 * dp;
             if (icon != null) {
                 if (art.getColorFilter() == null || tint != CcncLook.TEXT) {
                     tint = CcncLook.TEXT;
                     art.setColorFilter(new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN));
                 }
-                // same height for every icon, centred where the 40 dp glyph used to sit
-                float ih = 34 * dp, iw = ih * icon.getWidth() / icon.getHeight(), cy = h - 62 * dp;
+                // same height for every icon, centred where the 40 dp glyph sits
+                float ih = 34 * dp, iw = ih * icon.getWidth() / icon.getHeight();
                 r.set(w / 2f - iw / 2f, cy - ih / 2f, w / 2f + iw / 2f, cy + ih / 2f);
                 c.drawBitmap(icon, null, r, art);
+            } else {
+                // no ccNC: Comfort's own line glyph, mirrored for a seat on the car's right
+                int gk = kind == ICON_WHEEL_HEAT ? Glyph.WHEEL_HEAT : kind == ICON_SEAT_VENT ? Glyph.SEAT_VENT : Glyph.SEAT_HEAT;
+                if (glyph == null || glyph.kind != gk || glyph.color != CcncLook.TEXT) {
+                    glyph = new Glyph(gk, CcncLook.TEXT, 1.6f * dp);
+                }
+                int gs = Math.round(40 * dp), gl = Math.round(w / 2f - gs / 2f), gt = Math.round(cy - gs / 2f);
+                glyph.setBounds(gl, gt, gl + gs, gt + gs);
+                boolean mirror = rightSide && !wheel;
+                if (mirror) {
+                    c.save();
+                    c.scale(-1f, 1f, w / 2f, cy);
+                }
+                glyph.draw(c);
+                if (mirror) c.restore();
             }
 
             int bars = wheel ? 1 : 3;

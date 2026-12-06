@@ -40,7 +40,10 @@ javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d 
 "$DX" --dex --min-sdk-version=19 --output="$W/classes.dex" "$W/classes"
 
 echo "== 3. APK =="
-aapt package -f -M app/AndroidManifest.xml -S app/res -I "$ANDROID_JAR" \
+# the third-party notices (ccnc-gen5w's MIT notice must go with every copy) ride along as an asset
+mkdir -p "$W/assets"
+cp THIRD_PARTY_NOTICES.md "$W/assets/"
+aapt package -f -M app/AndroidManifest.xml -S app/res -A "$W/assets" -I "$ANDROID_JAR" \
     --min-sdk-version 19 --target-sdk-version 19 -F "$W/unsigned.apk"
 (cd "$W" && zip -q -X unsigned.apk classes.dex)
 zipalign -f 4 "$W/unsigned.apk" "$W/aligned.apk"
