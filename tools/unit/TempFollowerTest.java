@@ -172,6 +172,44 @@ public final class TempFollowerTest {
         check("°C: 1 °C steps to medium", "seat_heat driver medium; seat_heat passenger low; seat_heat rear_left medium", acts(r));
         check("°C summary", "Outside now 1°C: driver heat medium, passenger heat low, rear left heat medium", r.summary);
 
+        // ---- out of a warm garage (seat low at 10 °C, wheel at 7 °C): on at the threshold, like the start;
+        //      off only a margin past it ----
+        f = new TempFollower();
+        f.restart(0);
+        Map<String, String> garage = car(0, 0, 0, 0, 0);
+        f.tick(c, garage, 14f, true, NOBODY, CAPS, t = 16000);
+        f.tick(c, garage, 10f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, garage, 10f, true, NOBODY, CAPS, t += 61000);
+        check("10 °C (the seat threshold): seats on", "seat_heat driver low; seat_heat rear_left low", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> seatsOn = car(1, 0, 1, 0, 0);
+        f.tick(c, seatsOn, 10f, true, NOBODY, CAPS, t += 16000);
+        f.tick(c, seatsOn, 7f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, seatsOn, 7f, true, NOBODY, CAPS, t += 61000);
+        check("7 °C (the wheel threshold): wheel on", "wheel_heat on", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> wheelOn = car(1, 0, 1, 0, 1);
+        f.tick(c, wheelOn, 7f, true, NOBODY, CAPS, t += 16000);
+        f.tick(c, wheelOn, 8f, true, NOBODY, CAPS, t += 3000);
+        check("back up to 8 °C: wheel stays on", TempFollower.NONE, f.tick(c, wheelOn, 8f, true, NOBODY, CAPS, t += 61000).type);
+        f.tick(c, wheelOn, 8.5f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, wheelOn, 8.5f, true, NOBODY, CAPS, t += 61000);
+        check("8.5 °C, past the margin: wheel off", "wheel_heat off", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> wheelOff2 = car(1, 0, 1, 0, 0);
+        f.tick(c, wheelOff2, 8.5f, true, NOBODY, CAPS, t += 16000);
+        f.tick(c, wheelOff2, 10.5f, true, NOBODY, CAPS, t += 3000);
+        check("10.5 °C: seats stay on", TempFollower.NONE, f.tick(c, wheelOff2, 10.5f, true, NOBODY, CAPS, t += 61000).type);
+        f.tick(c, wheelOff2, 11.5f, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(c, wheelOff2, 11.5f, true, NOBODY, CAPS, t += 61000);
+        check("11.5 °C: seats off", "seat_heat driver off; seat_heat rear_left off", acts(r));
+
+        // ventilation the other way round: on at the threshold, off a margin below it
+        check("vent on at the threshold", -1, TempFollower.withMargin(0, -1, -1, -1));
+        check("vent kept a degree below", -1, TempFollower.withMargin(-1, 0, 0, -1));
+        check("vent off past the margin", 0, TempFollower.withMargin(-1, 0, 0, 0));
+        check("heat stepped down only as far as a margin colder", 2, TempFollower.withMargin(3, 1, 2, 1));
+
         // ---- unknown readings never count as manual ----
         f = new TempFollower();
         f.restart(0);

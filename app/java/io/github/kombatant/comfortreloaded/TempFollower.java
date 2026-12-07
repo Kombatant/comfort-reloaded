@@ -11,8 +11,9 @@ import java.util.Map;
  * policies as the start. Plain Java, so the host tests can drive it.
  *
  * Rules:
- * - A change happens only when the temperature has moved past a threshold by a margin (1 °C / 2 °F) and stayed
- *   there for a minute, so a reading hovering on a threshold doesn't toggle the seats.
+ * - A seat or the wheel comes on (or up) at its threshold, as at the start of the drive; it goes off (or down)
+ *   only once the temperature is a margin (1 °C / 2 °F) past the threshold, so a reading hovering on a threshold
+ *   doesn't toggle it. Either way the new band has to hold for a minute.
  * - Only seats and the wheel that are still where Comfort put them are changed (a seat Bluelink set higher at
  *   the start is left as it is).
  * - Any change to a seat or the wheel that Comfort didn't make is the driver's: {@link #tick} answers MANUAL and
@@ -152,16 +153,17 @@ final class TempFollower {
         // settings) starts from what it shows now, like at the start
         takeOn(desired(cfg, temp, metric, presence, caps), cur);
 
-        // what the thresholds want, with a margin either way so a hovering reading changes nothing
+        // what the thresholds want: switching on or up at the threshold, like the start of the drive; switching
+        // off or down only once the temperature is a margin past it, so a hovering reading changes nothing
         float m = metric ? 1f : 2f;
-        Map<String, Integer> below = desired(cfg, temp - m, metric, presence, caps);
-        Map<String, Integer> above = desired(cfg, temp + m, metric, presence, caps);
+        Map<String, Integer> now1 = desired(cfg, temp, metric, presence, caps);
+        Map<String, Integer> colder = desired(cfg, temp - m, metric, presence, caps);
+        Map<String, Integer> warmer = desired(cfg, temp + m, metric, presence, caps);
         Map<String, Integer> settled = new LinkedHashMap<String, Integer>();
-        for (Map.Entry<String, Integer> e : below.entrySet()) {
-            Integer a = above.get(e.getKey());
+        for (Map.Entry<String, Integer> e : now1.entrySet()) {
             Integer keep = lastDesired.get(e.getKey());
             if (keep == null) continue;   // never read yet: nothing to step from
-            settled.put(e.getKey(), e.getValue().equals(a) ? e.getValue() : keep);
+            settled.put(e.getKey(), withMargin(keep, e.getValue(), colder.get(e.getKey()), warmer.get(e.getKey())));
         }
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
         if (settled.equals(lastDesired)) {
@@ -226,6 +228,18 @@ final class TempFollower {
         String pending = diff(lastDesired, want);
         note("following from " + label + ": " + states(cur)
                 + (pending.isEmpty() ? "" : "; the thresholds want " + pending));
+    }
+
+    /**
+     * Where a control goes from {@code keep} when the thresholds want {@code want} now, {@code colder} a margin
+     * colder and {@code warmer} a margin warmer. More heat, ventilation or the wheel come on at the threshold;
+     * heat (and the wheel) goes off or down only as far as it would a margin colder, ventilation only as far as
+     * it would a margin warmer.
+     */
+    static int withMargin(int keep, int want, Integer colder, Integer warmer) {
+        if (keep > 0 && want < keep) return Math.max(want, Math.min(keep, colder == null ? want : colder));
+        if (keep < 0 && want > keep) return Math.min(want, Math.max(keep, warmer == null ? want : warmer));
+        return want;
     }
 
     /** give each wanted control that reads and has no plan yet its starting point */

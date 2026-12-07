@@ -30,12 +30,18 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
     private static final String TAG = "ComfortReloaded";
     private static final long RETRY_REGISTER_MS = 2500L;
     private static final long RETRY_ACC_SENTINEL_MS = 12000L;
+    /**
+     * DATCService doesn't push every change of the outside temperature (a drive out of a garage read 14 °C for
+     * five minutes, then 7 °C), so while the ignition is on a fresh listener asks for its current state this often
+     */
+    private static final long REFRESH_DATC_MS = 30000L;
 
     private volatile int outsideF10 = Integer.MIN_VALUE;
     private volatile int outsideC10 = Integer.MIN_VALUE;
     private volatile int wheelHeat = Integer.MIN_VALUE;
     private volatile boolean datcSentinel;
     private volatile int datcTempUnit = OccupantSignalProbe.TEMP_UNIT_UNKNOWN;
+    private volatile int loggedC10 = Integer.MIN_VALUE;   // the outside temperature last written to the log
 
     private boolean reflectionResolved;
     private Method getServiceMethod;
@@ -82,6 +88,7 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
         wheelHeat = Integer.MIN_VALUE;
         datcSentinel = false;
         datcTempUnit = OccupantSignalProbe.TEMP_UNIT_UNKNOWN;
+        loggedC10 = Integer.MIN_VALUE;
         lastDatcAskMs = 0L;
         lastBcmAskMs = 0L;
     }
@@ -110,7 +117,10 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
                 datcBinder = null;
                 datcProxy = null;
             }
-            if (datcBinder == null
+            // re-registering needs the unregister call, or DATCService would collect our old listeners
+            boolean refreshDue = ignOn && hasDatcReading() && datcUnregisterMethod != null
+                    && now - lastDatcAskMs >= REFRESH_DATC_MS;
+            if (datcBinder == null || refreshDue
                     || (!hasDatcReading() && now - lastDatcAskMs >= datcRetryMs)) {
                 waitDatc = registerFreshDatcLocked(now);
             }
@@ -272,6 +282,72 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
         return 0;
     }
 
+    /** a comfortd.log line when the outside temperature has moved half a degree, and what brought it */
+    private void logOutsideChange(String how) {
+        int c10 = outsideC10;
+        int was = loggedC10;
+        if (c10 == Integer.MIN_VALUE || (was != Integer.MIN_VALUE && Math.abs(c10 - was) < 5)) return;
+        loggedC10 = c10;
+        DaemonLog.log("datc: outside " + formatTenths(c10 / 10f) + "°C (" + how + ")");
+    }
+
+    /** one DatcStatus from DATCService: the outside temperature, or the sentinel while it isn't valid */
+    private void readDatcStatus(Object st) throws Exception {
+        float f = getAmbientTempF != null
+                ? ((Number) getAmbientTempF.invoke(st)).floatValue()
+                : Float.NaN;
+        float c = getAmbientTempC != null
+                ? ((Number) getAmbientTempC.invoke(st)).floatValue()
+                : Float.NaN;
+        int stateF = getAmbientTempStateF != null
+                ? ((Number) getAmbientTempStateF.invoke(st)).intValue()
+                : 0;
+        int stateC = getAmbientTempStateC != null
+                ? ((Number) getAmbientTempStateC.invoke(st)).intValue()
+                : 0;
+        boolean validF = (stateF != 255) && ComfortPolicy.validAmbientF(f);
+        boolean validC = (stateC != 255) && ComfortPolicy.validAmbientC(c);
+        if (!validF && !validC) {
+            datcSentinel = true;
+            outsideF10 = Integer.MIN_VALUE;
+            outsideC10 = Integer.MIN_VALUE;
+            return;
+        }
+        datcSentinel = false;
+        if (validC && !validF) {
+            outsideC10 = Math.round(c * 10f);
+            outsideF10 = Math.round(ComfortPolicy.celsiusToFahrenheit(c) * 10f);
+            datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
+        } else if (validF && !validC) {
+            outsideF10 = Math.round(f * 10f);
+            outsideC10 = Math.round(ComfortPolicy.fahrenheitToCelsius(f) * 10f);
+            datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
+        } else {
+            int svcUnit = queryDatcTempUnit();
+            if (Math.abs(f - ComfortPolicy.celsiusToFahrenheit(c)) > 3.0f) {
+                if (svcUnit == 1 || (f == 0.0f && Math.abs(c + 17.8f) > 2.0f)) {
+                    outsideC10 = Math.round(c * 10f);
+                    outsideF10 = Math.round(ComfortPolicy.celsiusToFahrenheit(c) * 10f);
+                    datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
+                    return;
+                }
+                if (svcUnit == 2 || (c == 0.0f && Math.abs(f - 32.0f) > 3.0f)) {
+                    outsideF10 = Math.round(f * 10f);
+                    outsideC10 = Math.round(ComfortPolicy.fahrenheitToCelsius(f) * 10f);
+                    datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
+                    return;
+                }
+            }
+            outsideF10 = Math.round(f * 10f);
+            outsideC10 = Math.round(c * 10f);
+            if (svcUnit == 1) {
+                datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
+            } else if (svcUnit == 2) {
+                datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
+            }
+        }
+    }
+
     private boolean registerFreshDatcLocked(long now) {
         if (getServiceMethod == null || datcStubAsInterface == null || datcListenerAsInterface == null
                 || datcRegisterMethod == null || datcStatusCreator == null || txOnDatcStatus < 0) {
@@ -287,64 +363,16 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
             unregisterDatcLocked();
             datcSentinel = false;
             RawListenerBinder binder = new RawListenerBinder(datcListenerDescriptor, txOnDatcStatus) {
+                private boolean first = true;   // DATCService's answer to the registration, not a push
+
                 @Override
                 void onCallback(Parcel d) throws Exception {
                     if (d.readInt() == 0) return;
                     Object st = datcStatusCreator.createFromParcel(d);
                     if (st == null) return;
-                    float f = getAmbientTempF != null
-                            ? ((Number) getAmbientTempF.invoke(st)).floatValue()
-                            : Float.NaN;
-                    float c = getAmbientTempC != null
-                            ? ((Number) getAmbientTempC.invoke(st)).floatValue()
-                            : Float.NaN;
-                    int stateF = getAmbientTempStateF != null
-                            ? ((Number) getAmbientTempStateF.invoke(st)).intValue()
-                            : 0;
-                    int stateC = getAmbientTempStateC != null
-                            ? ((Number) getAmbientTempStateC.invoke(st)).intValue()
-                            : 0;
-                    boolean validF = (stateF != 255) && ComfortPolicy.validAmbientF(f);
-                    boolean validC = (stateC != 255) && ComfortPolicy.validAmbientC(c);
-                    if (!validF && !validC) {
-                        datcSentinel = true;
-                        outsideF10 = Integer.MIN_VALUE;
-                        outsideC10 = Integer.MIN_VALUE;
-                        return;
-                    }
-                    datcSentinel = false;
-                    if (validC && !validF) {
-                        outsideC10 = Math.round(c * 10f);
-                        outsideF10 = Math.round(ComfortPolicy.celsiusToFahrenheit(c) * 10f);
-                        datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
-                    } else if (validF && !validC) {
-                        outsideF10 = Math.round(f * 10f);
-                        outsideC10 = Math.round(ComfortPolicy.fahrenheitToCelsius(f) * 10f);
-                        datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
-                    } else {
-                        int svcUnit = queryDatcTempUnit();
-                        if (Math.abs(f - ComfortPolicy.celsiusToFahrenheit(c)) > 3.0f) {
-                            if (svcUnit == 1 || (f == 0.0f && Math.abs(c + 17.8f) > 2.0f)) {
-                                outsideC10 = Math.round(c * 10f);
-                                outsideF10 = Math.round(ComfortPolicy.celsiusToFahrenheit(c) * 10f);
-                                datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
-                                return;
-                            }
-                            if (svcUnit == 2 || (c == 0.0f && Math.abs(f - 32.0f) > 3.0f)) {
-                                outsideF10 = Math.round(f * 10f);
-                                outsideC10 = Math.round(ComfortPolicy.fahrenheitToCelsius(f) * 10f);
-                                datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
-                                return;
-                            }
-                        }
-                        outsideF10 = Math.round(f * 10f);
-                        outsideC10 = Math.round(c * 10f);
-                        if (svcUnit == 1) {
-                            datcTempUnit = OccupantSignalProbe.TEMP_UNIT_C;
-                        } else if (svcUnit == 2) {
-                            datcTempUnit = OccupantSignalProbe.TEMP_UNIT_F;
-                        }
-                    }
+                    readDatcStatus(st);
+                    logOutsideChange(first ? "registration" : "push");
+                    first = false;
                 }
             };
             Object proxy = datcListenerAsInterface.invoke(null, binder);
