@@ -39,6 +39,7 @@ public final class CarLinkTest {
         public int seatOption(String seat) { return seat.startsWith("rear") ? rearOption : frontOption; }
         public void seatStep(String seat, int step) { sent.add(seat + "=" + step); }
         public void wheelHeat(int on) { sent.add("wheel=" + on); }
+        public void rearDefog(int on) { sent.add("rear=" + on); }
         public void hideStartupNotice() throws Exception {
             if (throwNotice) throw new IllegalStateException("factory service down");
             sent.add("notice");
@@ -80,6 +81,11 @@ public final class CarLinkTest {
         check("wheel on -> 1", "wheel=1", car.sent.get(car.sent.size() - 1));
         run(c, "wheel_heat", "off");
         check("wheel off -> 0", "wheel=0", car.sent.get(car.sent.size() - 1));
+        check("rear window on", "ok rear window heat on", run(c, "rear_defog", "on"));
+        check("rear window on -> 1", "rear=1", car.sent.get(car.sent.size() - 1));
+        run(c, "rear_defog", "off");
+        check("rear window off -> 0", "rear=0", car.sent.get(car.sent.size() - 1));
+        contains("rear window bad arg refused", "refused: rear_defog on|off", run(c, "rear_defog", "toggle"));
         contains("unknown command refused as permanent", "unknown command", run(c, "charge_door", "open"));
 
         // ---- startup notice: owner switch, Park, once per start ----

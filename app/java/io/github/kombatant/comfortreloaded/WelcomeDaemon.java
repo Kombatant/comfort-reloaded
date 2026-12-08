@@ -398,7 +398,7 @@ public final class WelcomeDaemon {
                         try {
                             GenFiveCar gc = car;
                             String drive = gc == null ? "" : " hv.ready=" + gc.read("hv.ready")
-                                    + " gear.park=" + gc.read("gear.park");
+                                    + " gear.park=" + gc.read("gear.park") + " rear_defog=" + gc.read("rear_defog");
                             log("cabin check " + (i + 1) + ": " + p.readCabinState().summary() + drive
                                     + " " + CarLinkServer.fdSummary());
                         } catch (Throwable t) {

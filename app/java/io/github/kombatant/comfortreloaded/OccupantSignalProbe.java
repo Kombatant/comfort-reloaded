@@ -33,6 +33,8 @@ public final class OccupantSignalProbe {
         String outsideTempF();
         String outsideTempC();
         String wheelHeat();
+        /** the heated rear window from the same BCM push as the wheel: "1" on, "0" off, "-" not heard yet */
+        String rearDefog();
         boolean isDatcSentinel();
         int tempUnit();
     }

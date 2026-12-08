@@ -13,11 +13,13 @@ import java.util.Map;
  *   seat heat/vent  IUSMService.setFrontSeatHeatDrvStep / AstStep, setRearSeatHeatLeftStep / RightStep (int step)
  *   seat state      IBCMService.get{Drv,Ast,RL,RR}SeatHeatState / ...Option
  *   wheel heat      IVRService.set_StrgWhlHeated_Cmd_AVN (int 0/1)
+ *   rear window     IVRService.set_RrDefogger_Cmd_AVN (int 0/1; the stock voice command's call, seen working on a
+ *                   Gen5W Ioniq 6 by carplay-ultra-lite-gen5w, not yet on this car)
  *   startup notice  IMicomFactoryService.hideConsentScreen ()
  *   gear in P       ISystemService.getGearPStatus ()
  *   EV ready        IHEVService.getHEVStatus (HEVManager.HEVFlag.EV_RDY)
  *   charging        ITM_HSCANService.getChargingStatus ()
- *   outside temp, wheel heat state: pushed by DATC / BCM listeners ({@link CabinPushBridge})
+ *   outside temp, wheel heat and rear window state: pushed by DATC / BCM listeners ({@link CabinPushBridge})
  */
 final class GenFiveCar implements CarCommands.Car {
     private final OccupantSignalProbe.PushTelemetrySource push;
@@ -63,7 +65,7 @@ final class GenFiveCar implements CarCommands.Car {
         return s;
     }
 
-    private static Object bind(ClassLoader cl, String holder, String field, String fallback, String iface) throws Exception {
+    static Object bind(ClassLoader cl, String holder, String field, String fallback, String iface) throws Exception {
         String name = null;
         try {
             Object v = Class.forName(holder, true, cl).getField(field).get(null);
@@ -189,6 +191,7 @@ final class GenFiveCar implements CarCommands.Car {
             return String.valueOf(st >= 3 && st <= 5 ? st - 2 : 0);
         }
         if ("wheel_heat".equals(name)) return push == null ? null : push.wheelHeat();
+        if ("rear_defog".equals(name)) return push == null ? null : push.rearDefog();
         if ("outside_temp_f".equals(name)) return push == null ? null : push.outsideTempF();
         if ("outside_temp".equals(name)) return push == null ? null : push.outsideTempC();
         return null;
@@ -237,6 +240,11 @@ final class GenFiveCar implements CarCommands.Car {
     @Override
     public void wheelHeat(int on) throws Exception {
         call("vr", "set_StrgWhlHeated_Cmd_AVN", Integer.valueOf(on));
+    }
+
+    @Override
+    public void rearDefog(int on) throws Exception {
+        call("vr", "set_RrDefogger_Cmd_AVN", Integer.valueOf(on));
     }
 
     /** hide, then confirm a few times while still in P (the screen can come back right after boot) */

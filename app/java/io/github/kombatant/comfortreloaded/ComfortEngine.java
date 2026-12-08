@@ -31,7 +31,7 @@ public final class ComfortEngine {
     private static final File OPENLINK_BT_FILE = new File("/dev/.openlink-bt");
     private static final long COLD_BOOT_UPTIME_GUARD_MS = 26_000L;
     static final String[] READ_KEYS = {
-        "hv.ready", "gear.park", "charging", "outside_temp_f", "outside_temp", "wheel_heat",
+        "hv.ready", "gear.park", "charging", "outside_temp_f", "outside_temp", "wheel_heat", "rear_defog",
         "seat_heat.driver", "seat_heat.passenger", "seat_heat.rear_left", "seat_heat.rear_right",
         "seat_vent.driver", "seat_vent.passenger",
         "seat_state.driver", "seat_state.passenger", "seat_state.rear_left", "seat_state.rear_right"
@@ -187,6 +187,7 @@ public final class ComfortEngine {
     private volatile boolean reloadSettings = true;
     private volatile boolean forceClimateRun;
     private volatile boolean forceWelcomeRun;
+    private volatile String pendingRearDefog;   // "on" / "off" from the Overview button
     private volatile boolean mobisAwake = true;
     private volatile boolean uiForeground;
     private final Object wakeLock = new Object();
@@ -482,6 +483,12 @@ public final class ComfortEngine {
         wakeWorker();
     }
 
+    /** the Overview's rear-window button: sent from the worker thread on its next tick */
+    public void requestRearDefog(boolean on) {
+        pendingRearDefog = on ? "on" : "off";
+        wakeWorker();
+    }
+
     public void triggerWelcomeNow() {
         forceWelcomeRun = true;
         wakeWorker();
@@ -653,6 +660,12 @@ public final class ComfortEngine {
                     boolean manual = forceWelcomeRun;
                     forceWelcomeRun = false;
                     handleWelcome(api, manual);
+                }
+
+                String rearReq = pendingRearDefog;
+                if (rearReq != null) {
+                    pendingRearDefog = null;
+                    runRearDefog(api, rearReq);
                 }
 
                 OccupantSignalProbe.CabinState cabin;
@@ -965,6 +978,34 @@ public final class ComfortEngine {
         }
     }
 
+    /** the Overview's rear-window button: switch it and report what the car did (it only switches with the car on) */
+    private void runRearDefog(CarLink api, String onOff) {
+        boolean on = "on".equals(onOff);
+        OccupantSignalProbe.CabinState cabin = lastCabinState;
+        boolean carOn = "1".equals(lastReadings.get("hv.ready")) || (cabin != null && cabin.ignOn == 1);
+        String result;
+        if (on && !carOn) {
+            // the car takes the command but does nothing with the ignition off (seen on the Sportage PHEV)
+            result = "Rear window heat needs the car on (Ignition ON or EV Ready)";
+        } else {
+            try {
+                api.command("rear_defog", onOff);
+                sleepQuietly(700);   // the body control answers within ~50 ms; give the push time to arrive
+                readMergedTelemetry(api);
+                String now = lastReadings.get("rear_defog");
+                result = (on ? "1".equals(now) : "0".equals(now))
+                        ? "Rear window heat " + onOff
+                        : "Rear window heat " + onOff + " sent, the car hasn't confirmed it";
+            } catch (IOException e) {
+                String m = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                result = "Rear window heat " + onOff + " failed: " + m;
+            }
+        }
+        lastClimateStatus = stamp(result);
+        note(api, "by hand: " + result);
+        notifyListeners();
+    }
+
     private void runPassengerBoardingSequence(
             CarLink api,
             Map<String, String> v,
@@ -1219,6 +1260,20 @@ public final class ComfortEngine {
         boolean toastOnApply = j.optBoolean("toast_on_apply", d.toastOnApply);
         boolean followTemp = j.optBoolean("climate_follow_temp", d.followTemp);
         boolean rightHandDrive = j.optBoolean("right_hand_drive", d.rightHandDrive);
+        return parseBase(j, d, welcomeDismiss, welcomeDelayMs, climateEnabled, heatHighF, heatMedF, heatLowF,
+                wheelEnabled, wheelF, passengerPolicy, passengerAutoDetect, rearLeftPolicy, rearRightPolicy,
+                ventEnabled, ventLowF, ventMedF, ventHighF, toastOnApply, followTemp, rightHandDrive)
+                .withRearDefog(j.optBoolean("rear_defog_enabled", d.rearDefogEnabled),
+                        j.optInt("rear_defog_f", d.rearDefogF),
+                        j.optInt("rear_defog_c", j.has("rear_defog_f")
+                                ? ComfortConfig.fToC(j.optInt("rear_defog_f", d.rearDefogF)) : d.rearDefogC));
+    }
+
+    private static ComfortConfig parseBase(JSONObject j, ComfortConfig d, boolean welcomeDismiss, int welcomeDelayMs,
+            boolean climateEnabled, int heatHighF, int heatMedF, int heatLowF, boolean wheelEnabled, int wheelF,
+            String passengerPolicy, boolean passengerAutoDetect, String rearLeftPolicy, String rearRightPolicy,
+            boolean ventEnabled, int ventLowF, int ventMedF, int ventHighF, boolean toastOnApply,
+            boolean followTemp, boolean rightHandDrive) {
         if (j.has("heat_high_c")) {
             return new ComfortConfig(
                     welcomeDismiss, welcomeDelayMs,
@@ -1275,6 +1330,9 @@ public final class ComfortEngine {
         j.put("vent_low_c", c.ventLowC);
         j.put("vent_med_c", c.ventMedC);
         j.put("vent_high_c", c.ventHighC);
+        j.put("rear_defog_enabled", c.rearDefogEnabled);
+        j.put("rear_defog_f", c.rearDefogF);
+        j.put("rear_defog_c", c.rearDefogC);
         return j;
     }
 

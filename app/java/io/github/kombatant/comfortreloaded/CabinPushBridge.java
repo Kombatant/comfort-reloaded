@@ -14,7 +14,7 @@ import java.util.Locale;
 /**
  * UID-1000 Binder push-listener bridge for Gen5W signals that have no zero-arg getter:
  *  - {@code com.hkmc.datc.IDATCListener.onDatcStatus(DatcStatus)} -> outside temperature (°F / °C)
- *  - {@code com.hkmc.bcm.IBCMListener.onRemoteTeleHeatingStatusChanged(int, int)} -> wheel heat
+ *  - {@code com.hkmc.bcm.IBCMListener.onRemoteTeleHeatingStatusChanged(int, int)} -> wheel heat, rear window
  *
  * Mobis {@code DATCService} ignores duplicate registrations for an existing {@link IBinder} and only
  *  emits {@code onDatcStatus} on change, so a listener re-registered with the same binder after a
@@ -39,6 +39,7 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
     private volatile int outsideF10 = Integer.MIN_VALUE;
     private volatile int outsideC10 = Integer.MIN_VALUE;
     private volatile int wheelHeat = Integer.MIN_VALUE;
+    private volatile int rearDefog = Integer.MIN_VALUE;
     private volatile boolean datcSentinel;
     private volatile int datcTempUnit = OccupantSignalProbe.TEMP_UNIT_UNKNOWN;
     private volatile int loggedC10 = Integer.MIN_VALUE;   // the outside temperature last written to the log
@@ -86,6 +87,7 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
         outsideF10 = Integer.MIN_VALUE;
         outsideC10 = Integer.MIN_VALUE;
         wheelHeat = Integer.MIN_VALUE;
+        rearDefog = Integer.MIN_VALUE;
         datcSentinel = false;
         datcTempUnit = OccupantSignalProbe.TEMP_UNIT_UNKNOWN;
         loggedC10 = Integer.MIN_VALUE;
@@ -185,6 +187,12 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
     public String wheelHeat() {
         int w = wheelHeat;
         return w == Integer.MIN_VALUE ? "-" : String.valueOf(w);
+    }
+
+    @Override
+    public String rearDefog() {
+        int r = rearDefog;
+        return r == Integer.MIN_VALUE ? "-" : String.valueOf(r);
     }
 
     @Override
@@ -407,7 +415,9 @@ final class CabinPushBridge implements OccupantSignalProbe.PushTelemetrySource {
                 @Override
                 void onCallback(Parcel d) {
                     int w = d.readInt();
-                    d.readInt();   // rear defogger
+                    int r = d.readInt();   // rear defogger: 1 on, 0 off
+                    if (r != rearDefog) DaemonLog.log("bcm: rear window " + r + (rearDefog == Integer.MIN_VALUE ? " (registration)" : ""));
+                    rearDefog = r;
                     wheelHeat = w;
                 }
             };

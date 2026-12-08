@@ -3,7 +3,7 @@
 > [!IMPORTANT]  
 > Used various LLMs as a playground for code generation and assistance in forking/structuring/coding the project.
 
-Automatic seat and steering-wheel comfort, and startup-notice dismissal, for **Hyundai, Kia and Genesis Gen5W**
+Automatic seat, steering-wheel and rear-window heat, and startup-notice dismissal, for **Hyundai, Kia and Genesis Gen5W**
 widescreen head units running **NEMESIS**. 
 
 Comfort Reloaded is a fork of **[Comfort & Startup](https://github.com/lemoyneiv/hmgapi-comfort)** by lemoyneiv,
@@ -26,6 +26,11 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   wheel `≤ 7 °C / 45 °F`). Works on EV Ready starts and in plugged-in Ignition ON cabin sessions.
 - **Seat ventilation on hot starts.** Three summer tiers for the front seats (`≥ 24 / 29 / 35 °C`,
   `75 / 85 / 95 °F`), on trims that have ventilated seats.
+- **Heated rear window** *(off by default)*. Switches the rear window heater (and the mirrors, which the car
+  heats with it) on at the start of a drive at or below its threshold (default `≤ 3 °C / 37 °F`). Comfort never
+  switches it off; the car does after about 20 minutes. The Overview also has a button for it. It needs the car
+  on (Ignition ON or EV Ready). A heated windshield can't be controlled: the head unit neither sees its button
+  nor has a command for it.
 - **Follow outside temperature** *(off by default)*. Keeps stepping the seats and wheel during the drive when
   the temperature crosses a threshold. It needs a 1 °C / 2 °F margin past the threshold, held for a minute, so
   a reading hovering on a threshold doesn't toggle anything. Any seat or wheel change you make by hand turns
@@ -71,6 +76,9 @@ NEMESIS won't install Comfort Reloaded next to packages that also drive the seat
   logic and screen. AGPL-3.0.
 - **[Open-HMG/HMG-API](https://github.com/Open-HMG/HMG-API)**: the command guards and the stock-method map
   that `CarCommands` and `GenFiveCar` are ported from. AGPL-3.0.
+- **[carplay-ultra-lite-gen5w](https://github.com/SafariForest/carplay-ultra-lite-gen5w)** by SafariForest:
+  found that the voice service's rear-window command (`set_RrDefogger_Cmd_AVN`) works from an app. No code is
+  taken from it.
 - **[ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w)** by Jacob Pantuso: the awesome ccNC look (theme table,
   background, top bar, switch). MIT.
 - **[NEMESIS](https://github.com/xwtk/hmg_nemesis)**: the package format and service manager, and

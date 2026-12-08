@@ -145,6 +145,34 @@ public final class ComfortPolicyTest {
         check("plugged-in session after target SOC reached (charging=0, IG2 on) triggers", true,
                 pdt.shouldTrigger(state("hv.ready", "0", "charging", "0", "gear.park", "1", "seat_state.driver", "2"), true));
 
+        // 8b. Heated rear window at the start of a drive (off by default; on at or below 37 F / 3 C)
+        ComfortConfig rearCfg = def.withRearDefogEnabled(true);
+        check("rear window off by default", false, def.rearDefogEnabled);
+        check("rear window default threshold", "37/3", def.rearDefogF + "/" + def.rearDefogC);
+        check("30 F, rear window on: added after the wheel", "seat_heat driver medium | wheel_heat on | rear_defog on",
+                actions(ComfortPolicy.evaluateClimate(rearCfg, 30.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "rear_defog", "0")).actions));
+        check("30 F, rear window already on: not sent again", "seat_heat driver medium | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(rearCfg, 30.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "rear_defog", "1")).actions));
+        check("40 F: above the rear window threshold", "seat_heat driver low | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(rearCfg, 40.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "rear_defog", "0")).actions));
+        check("30 F, rear window option off", "seat_heat driver medium | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(def, 30.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "rear_defog", "0")).actions));
+        ComfortConfig rearUp = rearCfg.withAdjustedRearDefog(1, true);
+        check("rear window threshold +1 C keeps F in step", "39/4", rearUp.rearDefogF + "/" + rearUp.rearDefogC);
+        ComfortConfig rearKept = rearUp.withWheelEnabled(false).withFollowTemp(true).withAdjustedThreshold(0, 1, true);
+        check("rear window setting survives other builders", "true 39/4",
+                rearKept.rearDefogEnabled + " " + rearKept.rearDefogF + "/" + rearKept.rearDefogC);
+        ComfortConfig rearReset = rearUp.withDefaultThresholds();
+        check("reset thresholds resets the rear window threshold, keeps the switch", "true 37/3",
+                rearReset.rearDefogEnabled + " " + rearReset.rearDefogF + "/" + rearReset.rearDefogC);
+        ComfortPolicy.Action rearOn = new ComfortPolicy.Action("rear_defog", "on", "");
+        check("rear_defog unconfirmed on '-'", false, ComfortPolicy.isActionConfirmed(rearOn, state("rear_defog", "-")));
+        check("rear_defog confirmed on '1'", true, ComfortPolicy.isActionConfirmed(rearOn, state("rear_defog", "1")));
+
         // 9. Closed-loop command verification rejects cold-boot "-", "0", "15", and "2"
         ComfortPolicy.Action wheelOn = new ComfortPolicy.Action("wheel_heat", "on", "");
         check("wheel_heat unconfirmed on cold-boot '-'", false, ComfortPolicy.isActionConfirmed(wheelOn, state("wheel_heat", "-")));

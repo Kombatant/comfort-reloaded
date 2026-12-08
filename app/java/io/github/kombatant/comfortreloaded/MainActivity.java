@@ -68,9 +68,11 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
     private LinearLayout seatsRow;
     private Boolean seatsRhd;   // the layout seatsRow was last built for (null = not yet)
     private TextView lblClimateMsg, lblClimateTime, lblWelcomeMsg, lblWelcomeTime;
+    private TextView lblRearWindowSub, btnRearWindow;
+    private boolean rearWindowOn;
 
     // seats & wheel
-    private CcncViews.Switch swClimate, swFollow, swWheel, swVent, swToast, swPassengerAuto;
+    private CcncViews.Switch swClimate, swFollow, swWheel, swVent, swToast, swPassengerAuto, swRearDefog;
     private View rowVent, rowFollow;
     private TextView lblOtherSeatsHeader;
     private TextView lblPassengerSub;
@@ -81,7 +83,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
 
     // thresholds
     private CcncViews.Scale scale;
-    private TextView lblHeatHigh, lblHeatMed, lblHeatLow, lblWheel, lblVentLow, lblVentMed, lblVentHigh;
+    private TextView lblHeatHigh, lblHeatMed, lblHeatLow, lblWheel, lblVentLow, lblVentMed, lblVentHigh, lblRearDefog;
     private View summerHeader, rowVentLow, rowVentMed, rowVentHigh;
 
     // startup notice
@@ -274,6 +276,18 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         layoutSeats(current.rightHandDrive);
         c.addView(seatsRow);
 
+        // the heated rear window (and mirrors): one button, labelled by what it will do
+        c.addView(section("Rear window"));
+        btnRearWindow = CcncViews.button(this, "Turn On", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (engine != null) engine.requestRearDefog(!rearWindowOn);
+            }
+        });
+        View rearRow = row("Rear window heat", "State not known yet", btnRearWindow, false);
+        lblRearWindowSub = (TextView) rearRow.getTag();
+        c.addView(rearRow);
+
         c.addView(section("Recent activity"));
         lblClimateMsg = new TextView(this);
         lblClimateTime = new TextView(this);
@@ -368,6 +382,15 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
             }
         });
         c.addView(row("Steering wheel heat", "Warms the wheel at or below its threshold", swWheel, true));
+        swRearDefog = new CcncViews.Switch(this, current.rearDefogEnabled, new CcncViews.OnToggle() {
+            @Override
+            public void onToggle(boolean on) {
+                save(current.withRearDefogEnabled(on));
+            }
+        });
+        c.addView(row("Rear window heat",
+                "Switches the heated rear window (and mirrors) on at the start of a drive at or below its threshold. "
+                        + "The car switches it off after about 20 minutes", swRearDefog, true));
         swVent = new CcncViews.Switch(this, current.ventEnabled, new CcncViews.OnToggle() {
             @Override
             public void onToggle(boolean on) {
@@ -450,6 +473,19 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         c.addView(thresholdRow("Driver seat Medium", "Level 2", lblHeatMed, 1));
         c.addView(thresholdRow("Driver seat Low", "Level 1, a mild chill", lblHeatLow, 2));
         c.addView(thresholdRow("Steering wheel heat", "On at or below", lblWheel, 3));
+        lblRearDefog = new TextView(this);
+        c.addView(row("Rear window heat", "On at or below, at the start of a drive",
+                CcncViews.stepper(this, lblRearDefog, 96, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        save(current.withAdjustedRearDefog(-1, latestMetric));
+                    }
+                }, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        save(current.withAdjustedRearDefog(1, latestMetric));
+                    }
+                }), false));
 
         summerHeader = section("Summer ventilation · at or above");
         c.addView(summerHeader);
@@ -690,6 +726,12 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         String wh = r == null ? null : r.get("wheel_heat");
         boolean wheelKnown = "1".equals(wh) || "0".equals(wh);
         cellWheel.update("1".equals(wh) ? CcncViews.SeatCell.HEATING : CcncViews.SeatCell.IDLE, 1, wheelKnown);
+        String rd = r == null ? null : r.get("rear_defog");
+        rearWindowOn = "1".equals(rd);
+        btnRearWindow.setText(rearWindowOn ? "Turn Off" : "Turn On");
+        lblRearWindowSub.setText(rearWindowOn ? "On, with the mirrors. The car switches it off after about 20 minutes"
+                : "0".equals(rd) ? "Off. Switches on with the car on (Ignition ON or EV Ready)"
+                : "Not known yet. Switches on with the car on (Ignition ON or EV Ready)");
         cellPassenger.setBadge(!latestPresence.available ? "" : latestPresence.occupied ? "Occupied" : "Empty");
 
         bindActivity(s.lastClimateStatus, lblClimateTime, lblClimateMsg);
@@ -732,6 +774,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         swFollow.setQuiet(c.followTemp);
         rowFollow.setAlpha(c.climateEnabled ? 1f : 0.45f);
         swWheel.setQuiet(c.wheelEnabled);
+        swRearDefog.setQuiet(c.rearDefogEnabled);
         swVent.setQuiet(c.ventEnabled);
         swToast.setQuiet(c.toastOnApply);
 
@@ -754,6 +797,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         lblHeatMed.setText(heat[1] + u);
         lblHeatLow.setText(heat[2] + u);
         lblWheel.setText(wheel + u);
+        lblRearDefog.setText((latestMetric ? c.rearDefogC : c.rearDefogF) + u);
         lblVentLow.setText(vent[0] + u);
         lblVentMed.setText(vent[1] + u);
         lblVentHigh.setText(vent[2] + u);
