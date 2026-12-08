@@ -28,6 +28,9 @@ final class CarCommands {
         /** the heated rear window (and mirrors): 1 on, 0 off */
         void rearDefog(int on) throws Exception;
 
+        /** the climate's front defrost (air on the windshield): 1 on, 0 off */
+        void frontDefog(int on) throws Exception;
+
         void hideStartupNotice() throws Exception;
 
         /** the owner's switch: Comfort's "Auto-dismiss startup notice" setting */
@@ -39,7 +42,7 @@ final class CarCommands {
     static final int SEAT_OFF = 2, SEAT_LOW = 6, VENT_LOW = 3;
     static final int TWO_STEP = 1;
     static final List<String> SEATS = Arrays.asList("driver", "passenger", "rear_left", "rear_right");
-    static final List<String> COMMANDS = Arrays.asList("seat_heat", "seat_vent", "wheel_heat", "rear_defog", "startup_notice");
+    static final List<String> COMMANDS = Arrays.asList("seat_heat", "seat_vent", "wheel_heat", "rear_defog", "front_defog", "startup_notice");
 
     private final Car car;
     private boolean noticeDone;
@@ -97,6 +100,11 @@ final class CarCommands {
             if (!"on".equals(a0) && !"off".equals(a0)) return "refused: rear_defog on|off";
             car.rearDefog("on".equals(a0) ? 1 : 0);
             return "ok rear window heat " + a0;
+        }
+        if ("front_defog".equals(cmd)) {
+            if (!"on".equals(a0) && !"off".equals(a0)) return "refused: front_defog on|off";
+            car.frontDefog("on".equals(a0) ? 1 : 0);
+            return "ok front defrost " + a0;
         }
         if ("startup_notice".equals(cmd)) {
             if (!"dismiss".equals(a0)) return "refused: startup_notice dismiss";

@@ -34,8 +34,8 @@ public final class ComfortPolicy {
     }
 
     public static final class Action {
-        public final String command;   // "seat_heat", "seat_vent", "wheel_heat" or "rear_defog"
-        public final String target;    // seat name ("driver", ...) or "on"/"off" for wheel_heat and rear_defog
+        public final String command;   // "seat_heat", "seat_vent", "wheel_heat", "rear_defog" or "front_defog"
+        public final String target;    // seat name ("driver", ...) or "on"/"off" for wheel_heat and the windows
         public final String level;     // "low"/"medium"/"high" for seats, "" for wheel_heat
 
         public Action(String command, String target, String level) {
@@ -261,9 +261,10 @@ public final class ComfortPolicy {
         }
         boolean wheelShouldRun = cfg.wheelEnabled && tempC <= cfg.wheelC;
         boolean rearShouldRun = cfg.rearDefogEnabled && tempC <= cfg.rearDefogC;
+        boolean frontShouldRun = cfg.frontDefogEnabled && tempC <= cfg.frontDefogC;
         return buildClimatePlan(
                 cfg, readings, passengerPresence, seatCaps,
-                driverHeat, driverVent, wheelShouldRun, rearShouldRun,
+                driverHeat, driverVent, wheelShouldRun, rearShouldRun, frontShouldRun,
                 formatTenths(tempC) + "°C");
     }
 
@@ -293,9 +294,10 @@ public final class ComfortPolicy {
         }
         boolean wheelShouldRun = cfg.wheelEnabled && tempF <= cfg.wheelF;
         boolean rearShouldRun = cfg.rearDefogEnabled && tempF <= cfg.rearDefogF;
+        boolean frontShouldRun = cfg.frontDefogEnabled && tempF <= cfg.frontDefogF;
         return buildClimatePlan(
                 cfg, readings, passengerPresence, seatCaps,
-                driverHeat, driverVent, wheelShouldRun, rearShouldRun,
+                driverHeat, driverVent, wheelShouldRun, rearShouldRun, frontShouldRun,
                 String.format(Locale.US, "%.1f F", Float.valueOf(tempF)));
     }
 
@@ -308,6 +310,7 @@ public final class ComfortPolicy {
             int driverVent,
             boolean wheelShouldRun,
             boolean rearShouldRun,
+            boolean frontShouldRun,
             String tempLabel) {
         OccupantSignalProbe.SeatCapabilities caps = seatCaps == null
                 ? OccupantSignalProbe.SeatCapabilities.UNKNOWN
@@ -351,6 +354,17 @@ public final class ComfortPolicy {
             } else {
                 out.add(new Action("rear_defog", "on", ""));
                 notes.add("rear window on");
+            }
+        }
+
+        // the climate's front defrost (air on the windshield): on only, the driver switches it off
+        if (frontShouldRun) {
+            String fd = readings == null ? null : readings.get("front_defog");
+            if ("1".equals(fd)) {
+                notes.add("front defrost already on");
+            } else {
+                out.add(new Action("front_defog", "on", ""));
+                notes.add("front defrost on");
             }
         }
 
@@ -636,10 +650,10 @@ public final class ComfortPolicy {
                     ? "1".equals(readings.get("wheel_heat"))
                     : "0".equals(readings.get("wheel_heat"));
         }
-        if ("rear_defog".equals(act.command)) {
+        if ("rear_defog".equals(act.command) || "front_defog".equals(act.command)) {
             return "on".equals(act.target)
-                    ? "1".equals(readings.get("rear_defog"))
-                    : "0".equals(readings.get("rear_defog"));
+                    ? "1".equals(readings.get(act.command))
+                    : "0".equals(readings.get(act.command));
         }
         String raw = readings.get("seat_state." + act.target);
         int st = -1;

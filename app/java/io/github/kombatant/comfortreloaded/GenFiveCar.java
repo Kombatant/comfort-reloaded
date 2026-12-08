@@ -14,7 +14,9 @@ import java.util.Map;
  *   seat state      IBCMService.get{Drv,Ast,RL,RR}SeatHeatState / ...Option
  *   wheel heat      IVRService.set_StrgWhlHeated_Cmd_AVN (int 0/1)
  *   rear window     IVRService.set_RrDefogger_Cmd_AVN (int 0/1; the stock voice command's call, seen working on a
- *                   Gen5W Ioniq 6 by carplay-ultra-lite-gen5w, not yet on this car)
+ *                   Gen5W Ioniq 6 by carplay-ultra-lite-gen5w; confirmed on the Sportage PHEV with the car on)
+ *   front defrost   IDATCService.getVRClimateStatus (DATCFlag.FRONT_DEFOG, 10) -> 0/1;
+ *                   setVRClimateStatus (FRONT_DEFOG, 1|0, 0), or setFrontClimateControl (FRONT_DEFOG, 1|0)
  *   startup notice  IMicomFactoryService.hideConsentScreen ()
  *   gear in P       ISystemService.getGearPStatus ()
  *   EV ready        IHEVService.getHEVStatus (HEVManager.HEVFlag.EV_RDY)
@@ -27,6 +29,7 @@ final class GenFiveCar implements CarCommands.Car {
     private final Map<String, Object> services = new HashMap<String, Object>();
     private final Map<String, Method> methods = new HashMap<String, Method>();
     private int evReadyFlag = Integer.MIN_VALUE;
+    private int frontDefogFlag = Integer.MIN_VALUE;
     private volatile int noticeGen;
 
     GenFiveCar(OccupantSignalProbe.PushTelemetrySource push, CarSettings settings) {
@@ -39,6 +42,7 @@ final class GenFiveCar implements CarCommands.Car {
     private static final String[][] SERVICES = {
         // key, com.hkmc.Service field, fallback name, interface
         { "bcm", "BCM_SERVICE", "com.hkmc.micom.bcm", "com.hkmc.bcm.IBCMService" },
+        { "datc", "DATC_SERVICE", "com.hkmc.micom.datc", "com.hkmc.datc.IDATCService" },
         { "system", "SYSTEM_SERVICE", "com.hkmc.micom.system", "com.hkmc.micom.ISystemService" },
         { "usm", "USM_SERVICE", "com.hkmc.micom.usm", "com.hkmc.usm.IUSMService" },
         { "vr", "VR_SERVICE", "com.hkmc.micom.vr", "com.hkmc.vr.IVRService" },
@@ -192,9 +196,29 @@ final class GenFiveCar implements CarCommands.Car {
         }
         if ("wheel_heat".equals(name)) return push == null ? null : push.wheelHeat();
         if ("rear_defog".equals(name)) return push == null ? null : push.rearDefog();
+        if ("front_defog".equals(name)) {
+            return onOffText(callInt("datc", "getVRClimateStatus", Integer.valueOf(frontDefogFlag())));
+        }
         if ("outside_temp_f".equals(name)) return push == null ? null : push.outsideTempF();
         if ("outside_temp".equals(name)) return push == null ? null : push.outsideTempC();
         return null;
+    }
+
+    /** DATC's front defrost: 1 on, 0 off; anything else (-1 before the climate reports) is unknown */
+    static String onOffText(int v) {
+        return v == 1 ? "1" : (v == 0 ? "0" : null);
+    }
+
+    /** DATCFlag.FRONT_DEFOG (10 on every Gen5W build seen) */
+    private synchronized int frontDefogFlag() {
+        if (frontDefogFlag == Integer.MIN_VALUE) {
+            try {
+                frontDefogFlag = Class.forName("com.hkmc.datc.DATCFlag").getField("FRONT_DEFOG").getInt(null);
+            } catch (Throwable t) {
+                frontDefogFlag = 10;
+            }
+        }
+        return frontDefogFlag;
     }
 
     private synchronized int evReadyFlag() throws Exception {
@@ -245,6 +269,17 @@ final class GenFiveCar implements CarCommands.Car {
     @Override
     public void rearDefog(int on) throws Exception {
         call("vr", "set_RrDefogger_Cmd_AVN", Integer.valueOf(on));
+    }
+
+    /** the climate's own command (as the voice control uses); setFrontClimateControl only if a firmware lacks it */
+    @Override
+    public void frontDefog(int on) throws Exception {
+        Integer flag = Integer.valueOf(frontDefogFlag());
+        try {
+            call("datc", "setVRClimateStatus", flag, Integer.valueOf(on), Integer.valueOf(0));
+        } catch (NoSuchMethodException e) {
+            call("datc", "setFrontClimateControl", flag, Integer.valueOf(on));
+        }
     }
 
     /** hide, then confirm a few times while still in P (the screen can come back right after boot) */

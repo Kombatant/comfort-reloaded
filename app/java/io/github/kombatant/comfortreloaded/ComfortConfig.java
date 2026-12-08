@@ -46,6 +46,14 @@ public final class ComfortConfig {
 
     static final boolean DEFAULT_REAR_DEFOG = false;
     static final int DEFAULT_REAR_DEFOG_F = 37, DEFAULT_REAR_DEFOG_C = 3;
+    /** switch the climate's front defrost (air on the windshield) on at the start of a drive at or below its
+     *  threshold (on by default at -3 °C / 27 °F; Comfort never switches it off, the driver does) */
+    public final boolean frontDefogEnabled;
+    public final int frontDefogF;
+    public final int frontDefogC;
+
+    static final boolean DEFAULT_FRONT_DEFOG = true;
+    static final int DEFAULT_FRONT_DEFOG_F = 27, DEFAULT_FRONT_DEFOG_C = -3;
 
     public ComfortConfig(
             boolean welcomeDismiss,
@@ -197,7 +205,8 @@ public final class ComfortConfig {
                 passengerPolicy, passengerAutoDetect, rearLeftPolicy, rearRightPolicy,
                 ventEnabled, ventLowF, ventMedF, ventHighF, toastOnApply,
                 heatHighC, heatMedC, heatLowC, wheelC, ventLowC, ventMedC, ventHighC, followTemp, rightHandDrive,
-                DEFAULT_REAR_DEFOG, DEFAULT_REAR_DEFOG_F, DEFAULT_REAR_DEFOG_C);
+                DEFAULT_REAR_DEFOG, DEFAULT_REAR_DEFOG_F, DEFAULT_REAR_DEFOG_C,
+                DEFAULT_FRONT_DEFOG, DEFAULT_FRONT_DEFOG_F, DEFAULT_FRONT_DEFOG_C);
     }
 
     public ComfortConfig(
@@ -229,7 +238,13 @@ public final class ComfortConfig {
             boolean rightHandDrive,
             boolean rearDefogEnabled,
             int rearDefogF,
-            int rearDefogC) {
+            int rearDefogC,
+            boolean frontDefogEnabled,
+            int frontDefogF,
+            int frontDefogC) {
+        this.frontDefogEnabled = frontDefogEnabled;
+        this.frontDefogF = clamp(frontDefogF, -30, 90);
+        this.frontDefogC = clamp(frontDefogC, -35, 32);
         this.rearDefogEnabled = rearDefogEnabled;
         this.rearDefogF = clamp(rearDefogF, -30, 90);
         this.rearDefogC = clamp(rearDefogC, -35, 32);
@@ -355,19 +370,22 @@ public final class ComfortConfig {
                 toastOnApply,
                 d.heatHighC, d.heatMedC, d.heatLowC,
                 d.wheelC, d.ventLowC, d.ventMedC, d.ventHighC))
-                .withFlags(followTemp, rightHandDrive, rearDefogEnabled, d.rearDefogF, d.rearDefogC);
+                .withFlags(followTemp, rightHandDrive, rearDefogEnabled, d.rearDefogF, d.rearDefogC,
+                        frontDefogEnabled, d.frontDefogF, d.frontDefogC);
     }
 
     public ComfortConfig withFollowTemp(boolean v) {
-        return withFlags(v, rightHandDrive, rearDefogEnabled, rearDefogF, rearDefogC);
+        return withFlags(v, rightHandDrive,
+                rearDefogEnabled, rearDefogF, rearDefogC, frontDefogEnabled, frontDefogF, frontDefogC);
     }
 
     public ComfortConfig withRightHandDrive(boolean v) {
-        return withFlags(followTemp, v, rearDefogEnabled, rearDefogF, rearDefogC);
+        return withFlags(followTemp, v,
+                rearDefogEnabled, rearDefogF, rearDefogC, frontDefogEnabled, frontDefogF, frontDefogC);
     }
 
     public ComfortConfig withRearDefog(boolean enabled, int f, int c) {
-        return withFlags(followTemp, rightHandDrive, enabled, f, c);
+        return withFlags(followTemp, rightHandDrive, enabled, f, c, frontDefogEnabled, frontDefogF, frontDefogC);
     }
 
     public ComfortConfig withRearDefogEnabled(boolean v) {
@@ -384,7 +402,26 @@ public final class ComfortConfig {
         return withRearDefog(rearDefogEnabled, f, fToC(f));
     }
 
-    private ComfortConfig withFlags(boolean follow, boolean rhd, boolean rear, int rearF, int rearC) {
+    public ComfortConfig withFrontDefog(boolean enabled, int f, int c) {
+        return withFlags(followTemp, rightHandDrive, rearDefogEnabled, rearDefogF, rearDefogC, enabled, f, c);
+    }
+
+    public ComfortConfig withFrontDefogEnabled(boolean v) {
+        return withFrontDefog(v, frontDefogF, frontDefogC);
+    }
+
+    /** one step of the front-defrost threshold in the car's unit; the other unit follows */
+    public ComfortConfig withAdjustedFrontDefog(int delta, boolean metric) {
+        if (metric) {
+            int c = clamp(frontDefogC + delta, -35, 32);
+            return withFrontDefog(frontDefogEnabled, cToF(c), c);
+        }
+        int f = clamp(frontDefogF + delta, -30, 90);
+        return withFrontDefog(frontDefogEnabled, f, fToC(f));
+    }
+
+    private ComfortConfig withFlags(boolean follow, boolean rhd, boolean rear, int rearF, int rearC,
+            boolean front, int frontF, int frontC) {
         return new ComfortConfig(
                 welcomeDismiss, welcomeDelayMs,
                 climateEnabled, heatHighF, heatMedF, heatLowF,
@@ -394,14 +431,16 @@ public final class ComfortConfig {
                 ventEnabled, ventLowF, ventMedF, ventHighF,
                 toastOnApply,
                 heatHighC, heatMedC, heatLowC,
-                wheelC, ventLowC, ventMedC, ventHighC, follow, rhd, rear, rearF, rearC);
+                wheelC, ventLowC, ventMedC, ventHighC, follow, rhd, rear, rearF, rearC, front, frontF, frontC);
     }
 
-    /** builders below construct a fresh config: carry this one's followTemp, rightHandDrive and rear window over */
+    /** builders below construct a fresh config: carry this one's followTemp, rightHandDrive and window options over */
     private ComfortConfig keepFlags(ComfortConfig c) {
         return c.followTemp == followTemp && c.rightHandDrive == rightHandDrive
                 && c.rearDefogEnabled == rearDefogEnabled && c.rearDefogF == rearDefogF && c.rearDefogC == rearDefogC
-                ? c : c.withFlags(followTemp, rightHandDrive, rearDefogEnabled, rearDefogF, rearDefogC);
+                && c.frontDefogEnabled == frontDefogEnabled && c.frontDefogF == frontDefogF && c.frontDefogC == frontDefogC
+                ? c : c.withFlags(followTemp, rightHandDrive,
+                rearDefogEnabled, rearDefogF, rearDefogC, frontDefogEnabled, frontDefogF, frontDefogC);
     }
 
     private ComfortConfig copyWith(

@@ -47,7 +47,7 @@ public final class ComfortPolicyTest {
 
         // 2. Multi-tier winter heating (driver + wheel)
         ComfortPolicy.Plan p20 = ComfortPolicy.evaluateClimate(def, 20.0f, state("seat_state.driver", "2", "wheel_heat", "0"));
-        check("20 F -> driver high + wheel on", "seat_heat driver high | wheel_heat on", actions(p20.actions));
+        check("20 F -> driver high + wheel on", "seat_heat driver high | wheel_heat on | front_defog on", actions(p20.actions));
 
         ComfortPolicy.Plan p34 = ComfortPolicy.evaluateClimate(def, 34.0f, state("seat_state.driver", "2", "wheel_heat", "0"));
         check("34 F -> driver medium + wheel on", "seat_heat driver medium | wheel_heat on", actions(p34.actions));
@@ -65,7 +65,7 @@ public final class ComfortPolicyTest {
                 true, 75, 85, 95, false);
         ComfortPolicy.Plan pfam = ComfortPolicy.evaluateClimate(fam, 22.0f, state());
         check("22 F family policies (match pass, -1 rear_left, match rear_right)",
-                "seat_heat driver high | seat_heat passenger high | seat_heat rear_left medium | seat_heat rear_right high | wheel_heat on",
+                "seat_heat driver high | seat_heat passenger high | seat_heat rear_left medium | seat_heat rear_right high | wheel_heat on | front_defog on",
                 actions(pfam.actions));
         check("2-step rear fallback maps medium -> low", "low", ComfortPolicy.fallbackTwoStep("medium"));
         check("2-step rear fallback preserves high", "high", ComfortPolicy.fallbackTwoStep("high"));
@@ -88,7 +88,7 @@ public final class ComfortPolicyTest {
         ComfortPolicy.Plan pBlue = ComfortPolicy.evaluateClimate(fam, 18.0f,
                 state("seat_state.driver", "8", "seat_state.passenger", "2", "wheel_heat", "1"));
         check("Bluelink active driver & wheel preserved, passenger still warmed",
-                "seat_heat passenger high | seat_heat rear_left medium | seat_heat rear_right high",
+                "seat_heat passenger high | seat_heat rear_left medium | seat_heat rear_right high | front_defog on",
                 actions(pBlue.actions));
 
         // 6. DriveTracker across cold boot, drive off, and QuickBoot STR resume
@@ -172,6 +172,36 @@ public final class ComfortPolicyTest {
         ComfortPolicy.Action rearOn = new ComfortPolicy.Action("rear_defog", "on", "");
         check("rear_defog unconfirmed on '-'", false, ComfortPolicy.isActionConfirmed(rearOn, state("rear_defog", "-")));
         check("rear_defog confirmed on '1'", true, ComfortPolicy.isActionConfirmed(rearOn, state("rear_defog", "1")));
+
+        // 8c. Front defrost at the start of a drive (on by default at or below -3 C / 27 F)
+        check("front defrost on by default", true, def.frontDefogEnabled);
+        check("front defrost default threshold", "27/-3", def.frontDefogF + "/" + def.frontDefogC);
+        check("27 F: front defrost on, after the wheel", "seat_heat driver medium | wheel_heat on | front_defog on",
+                actions(ComfortPolicy.evaluateClimate(def, 27.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "front_defog", "0")).actions));
+        check("28 F: above the front defrost threshold", "seat_heat driver medium | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(def, 28.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "front_defog", "0")).actions));
+        check("27 F, front defrost already on: not sent again", "seat_heat driver medium | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(def, 27.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "front_defog", "1")).actions));
+        check("27 F, front defrost option off", "seat_heat driver medium | wheel_heat on",
+                actions(ComfortPolicy.evaluateClimate(def.withFrontDefogEnabled(false), 27.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "front_defog", "0")).actions));
+        check("27 F, both windows on: rear before front", "seat_heat driver medium | wheel_heat on | rear_defog on | front_defog on",
+                actions(ComfortPolicy.evaluateClimate(def.withRearDefogEnabled(true), 27.0f,
+                        state("seat_state.driver", "2", "wheel_heat", "0", "rear_defog", "0", "front_defog", "0")).actions));
+        ComfortConfig frontDown = def.withAdjustedFrontDefog(-1, true);
+        check("front defrost threshold -1 C keeps F in step", "25/-4", frontDown.frontDefogF + "/" + frontDown.frontDefogC);
+        ComfortConfig frontKept = frontDown.withFrontDefogEnabled(false).withRearDefogEnabled(true).withWheelEnabled(false)
+                .withRightHandDrive(true).withAdjustedThreshold(3, 1, true);
+        check("front defrost setting survives other builders", "false 25/-4",
+                frontKept.frontDefogEnabled + " " + frontKept.frontDefogF + "/" + frontKept.frontDefogC);
+        check("reset thresholds resets the front defrost threshold", "27/-3",
+                frontDown.withDefaultThresholds().frontDefogF + "/" + frontDown.withDefaultThresholds().frontDefogC);
+        ComfortPolicy.Action frontOn = new ComfortPolicy.Action("front_defog", "on", "");
+        check("front_defog unconfirmed on '-'", false, ComfortPolicy.isActionConfirmed(frontOn, state("front_defog", "-")));
+        check("front_defog confirmed on '1'", true, ComfortPolicy.isActionConfirmed(frontOn, state("front_defog", "1")));
 
         // 9. Closed-loop command verification rejects cold-boot "-", "0", "15", and "2"
         ComfortPolicy.Action wheelOn = new ComfortPolicy.Action("wheel_heat", "on", "");
@@ -348,13 +378,13 @@ public final class ComfortPolicyTest {
         ComfortPolicy.Plan soloHeat = ComfortPolicy.evaluateClimate(
                 autoPass, 22.0f, state("seat_state.driver", "2", "seat_state.passenger", "2", "wheel_heat", "0"), soloEmpty);
         check("auto-detect skips empty passenger seat at 22 F",
-                "seat_heat driver high | wheel_heat on", actions(soloHeat.actions));
+                "seat_heat driver high | wheel_heat on | front_defog on", actions(soloHeat.actions));
         check("auto-detect summary notes passenger empty", true, soloHeat.summary.contains("passenger empty"));
 
         ComfortPolicy.Plan occHeat = ComfortPolicy.evaluateClimate(
                 autoPass, 22.0f, state("seat_state.driver", "2", "seat_state.passenger", "2", "wheel_heat", "0"), seatedUnbuckled);
         check("auto-detect warms occupied passenger seat at 22 F",
-                "seat_heat driver high | seat_heat passenger high | wheel_heat on", actions(occHeat.actions));
+                "seat_heat driver high | seat_heat passenger high | wheel_heat on | front_defog on", actions(occHeat.actions));
 
         ComfortPolicy.Plan soloVent = ComfortPolicy.evaluateClimate(
                 autoPass, 90.0f, state("seat_state.driver", "2", "seat_state.passenger", "2"), soloEmpty);
@@ -370,12 +400,12 @@ public final class ComfortPolicyTest {
                 autoPass, 22.0f, state("seat_state.driver", "2", "seat_state.passenger", "2", "wheel_heat", "0"),
                 OccupantSignalProbe.PassengerPresence.UNAVAILABLE);
         check("unavailable sensor falls back gracefully to configured policy",
-                "seat_heat driver high | seat_heat passenger high | wheel_heat on", actions(fallbackHeat.actions));
+                "seat_heat driver high | seat_heat passenger high | wheel_heat on | front_defog on", actions(fallbackHeat.actions));
 
         ComfortPolicy.Plan forcedHeat = ComfortPolicy.evaluateClimate(
                 alwaysPass, 22.0f, state("seat_state.driver", "2", "seat_state.passenger", "2", "wheel_heat", "0"), soloEmpty);
         check("passengerAutoDetect=false warms passenger even when empty",
-                "seat_heat driver high | seat_heat passenger high | wheel_heat on", actions(forcedHeat.actions));
+                "seat_heat driver high | seat_heat passenger high | wheel_heat on | front_defog on", actions(forcedHeat.actions));
 
         // 18. Mid-session late passenger boarding tracker
         ComfortPolicy.PassengerBoardingTracker bt = new ComfortPolicy.PassengerBoardingTracker();
@@ -534,7 +564,7 @@ public final class ComfortPolicyTest {
                 fam, 20.0f, state("seat_state.driver", "2", "seat_state.passenger", "2", "wheel_heat", "0"),
                 seatedBuckled, ioniq5SelCaps);
         check("evaluateClimate skips rear_left & rear_right seat_heat when rear heaters are absent",
-                "seat_heat driver high | seat_heat passenger high | wheel_heat on",
+                "seat_heat driver high | seat_heat passenger high | wheel_heat on | front_defog on",
                 actions(noRearWinter.actions));
 
         ComfortPolicy.Plan noVentBoarding = ComfortPolicy.evaluatePassengerBoarding(
@@ -696,7 +726,7 @@ public final class ComfortPolicyTest {
                 OccupantSignalProbe.SeatCapabilities.ALL_EQUIPPED,
                 true);
         check("Metric evaluateClimate at -4.5 C triggers high heat + wheel and formats tenths",
-                "true:seat_heat driver high | wheel_heat on",
+                "true:seat_heat driver high | wheel_heat on | front_defog on",
                 metricDeepFreeze.summary.startsWith("-4.5°C:") + ":" + actions(metricDeepFreeze.actions));
 
         ComfortPolicy.Plan metricSummer = ComfortPolicy.evaluateClimate(

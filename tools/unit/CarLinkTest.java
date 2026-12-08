@@ -40,6 +40,7 @@ public final class CarLinkTest {
         public void seatStep(String seat, int step) { sent.add(seat + "=" + step); }
         public void wheelHeat(int on) { sent.add("wheel=" + on); }
         public void rearDefog(int on) { sent.add("rear=" + on); }
+        public void frontDefog(int on) { sent.add("front=" + on); }
         public void hideStartupNotice() throws Exception {
             if (throwNotice) throw new IllegalStateException("factory service down");
             sent.add("notice");
@@ -86,6 +87,13 @@ public final class CarLinkTest {
         run(c, "rear_defog", "off");
         check("rear window off -> 0", "rear=0", car.sent.get(car.sent.size() - 1));
         contains("rear window bad arg refused", "refused: rear_defog on|off", run(c, "rear_defog", "toggle"));
+        check("front defrost on", "ok front defrost on", run(c, "front_defog", "on"));
+        check("front defrost on -> 1", "front=1", car.sent.get(car.sent.size() - 1));
+        run(c, "front_defog", "off");
+        check("front defrost off -> 0", "front=0", car.sent.get(car.sent.size() - 1));
+        contains("front defrost bad arg refused", "refused: front_defog on|off", run(c, "front_defog", "max"));
+        check("front defrost reading: 1 on, 0 off, -1 unknown", "1 0 null",
+                GenFiveCar.onOffText(1) + " " + GenFiveCar.onOffText(0) + " " + GenFiveCar.onOffText(-1));
         contains("unknown command refused as permanent", "unknown command", run(c, "charge_door", "open"));
 
         // ---- startup notice: owner switch, Park, once per start ----
