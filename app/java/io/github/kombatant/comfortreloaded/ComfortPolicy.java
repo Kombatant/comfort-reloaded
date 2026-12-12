@@ -615,6 +615,15 @@ public final class ComfortPolicy {
     }
 
     /**
+     * "Close front windows when the car turns off": the ignition (BCM getIGNStatus, 1 on / 0 ACC or off) was on at
+     * the last look and is off now. Not when the head unit slept in between (it may wake much later, with a door
+     * open), and not from an unknown reading. The car takes the close command only for a moment after power-off.
+     */
+    public static boolean closeWindowsNow(int lastIgn, int ign, boolean sleptSinceLast, boolean enabled) {
+        return enabled && lastIgn == 1 && ign == 0 && !sleptSinceLast;
+    }
+
+    /**
      * Ignition ON and out of Park: someone is driving. A PHEV (and any non-EV) doesn't keep {@code hv.ready} at 1
      * for the whole drive (the car log shows it missing while driving), so this mustn't depend on it.
      */

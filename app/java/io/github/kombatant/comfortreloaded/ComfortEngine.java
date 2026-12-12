@@ -1266,7 +1266,8 @@ public final class ComfortEngine {
                 .withFrontDefog(j.optBoolean("front_defog_enabled", d.frontDefogEnabled),
                         j.optInt("front_defog_f", d.frontDefogF),
                         j.optInt("front_defog_c", j.has("front_defog_f")
-                                ? ComfortConfig.fToC(j.optInt("front_defog_f", d.frontDefogF)) : d.frontDefogC));
+                                ? ComfortConfig.fToC(j.optInt("front_defog_f", d.frontDefogF)) : d.frontDefogC))
+                .withCloseWindowsOnOff(j.optBoolean(CarSettings.KEY_CLOSE_WINDOWS, d.closeWindowsOnOff));
     }
 
     private static ComfortConfig parseBase(JSONObject j, ComfortConfig d, boolean welcomeDismiss, int welcomeDelayMs,
@@ -1336,6 +1337,7 @@ public final class ComfortEngine {
         j.put("front_defog_enabled", c.frontDefogEnabled);
         j.put("front_defog_f", c.frontDefogF);
         j.put("front_defog_c", c.frontDefogC);
+        j.put(CarSettings.KEY_CLOSE_WINDOWS, c.closeWindowsOnOff);
         return j;
     }
 

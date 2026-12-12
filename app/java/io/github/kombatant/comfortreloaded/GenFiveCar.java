@@ -17,6 +17,10 @@ import java.util.Map;
  *                   Gen5W Ioniq 6 by carplay-ultra-lite-gen5w; confirmed on the Sportage PHEV with the car on)
  *   front defrost   IDATCService.getVRClimateStatus (DATCFlag.FRONT_DEFOG, 10) -> 0/1;
  *                   setVRClimateStatus (FRONT_DEFOG, 1|0, 0), or setFrontClimateControl (FRONT_DEFOG, 1|0)
+ *   front windows   IVRService.set_DrvWDW_Cmd_AVN / set_AstWDW_Cmd_AVN (int: 6 close fully, 5 open, 4 half, 3 a little;
+ *                   the stock voice command's values). Confirmed on the Sportage PHEV with the car on and right
+ *                   after it is switched off; about a minute later the car ignores it.
+ *   window state    IBCMService.getDrvWdwOpenState / getAstWdwOpenState (logged only)
  *   startup notice  IMicomFactoryService.hideConsentScreen ()
  *   gear in P       ISystemService.getGearPStatus ()
  *   EV ready        IHEVService.getHEVStatus (HEVManager.HEVFlag.EV_RDY)
@@ -283,6 +287,25 @@ final class GenFiveCar implements CarCommands.Car {
     }
 
     /** hide, then confirm a few times while still in P (the screen can come back right after boot) */
+    static final int WINDOW_CLOSE = 6;
+
+    @Override
+    public void closeWindow(String side) throws Exception {
+        if ("driver".equals(side)) {
+            call("vr", "set_DrvWDW_Cmd_AVN", Integer.valueOf(WINDOW_CLOSE));
+        } else if ("passenger".equals(side)) {
+            call("vr", "set_AstWDW_Cmd_AVN", Integer.valueOf(WINDOW_CLOSE));
+        } else {
+            throw new IllegalArgumentException("no window " + side);
+        }
+    }
+
+    /** the body control's open state of a front window as text for the log, "-" when it doesn't answer */
+    String windowState(String side) {
+        int v = callInt("bcm", "driver".equals(side) ? "getDrvWdwOpenState" : "getAstWdwOpenState");
+        return v == Integer.MIN_VALUE ? "-" : String.valueOf(v);
+    }
+
     @Override
     public void hideStartupNotice() throws Exception {
         final int gen = ++noticeGen;

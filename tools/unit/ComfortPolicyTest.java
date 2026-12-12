@@ -40,6 +40,16 @@ public final class ComfortPolicyTest {
     public static void main(String[] args) throws Exception {
         ComfortConfig def = ComfortConfig.defaults();
 
+        // 0. Close front windows when the car turns off: only a seen on -> off, awake the whole time
+        check("windows: on -> off closes", true, ComfortPolicy.closeWindowsNow(1, 0, false, true));
+        check("windows: option off", false, ComfortPolicy.closeWindowsNow(1, 0, false, false));
+        check("windows: still on", false, ComfortPolicy.closeWindowsNow(1, 1, false, true));
+        check("windows: already off", false, ComfortPolicy.closeWindowsNow(0, 0, false, true));
+        check("windows: off -> on", false, ComfortPolicy.closeWindowsNow(0, 1, false, true));
+        check("windows: unknown before", false, ComfortPolicy.closeWindowsNow(-1, 0, false, true));
+        check("windows: unknown now", false, ComfortPolicy.closeWindowsNow(1, -1, false, true));
+        check("windows: head unit slept in between", false, ComfortPolicy.closeWindowsNow(1, 0, true, true));
+
         // 1. Sentinel filtering
         check("rejects -40.0 F DATC sentinel", true, Float.isNaN(ComfortPolicy.parseAmbientF("-40.0")));
         check("rejects - dash", true, Float.isNaN(ComfortPolicy.parseAmbientF("-")));

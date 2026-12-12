@@ -33,6 +33,9 @@ public final class WelcomeDaemon {
     private static volatile CarLinkServer activeServer;
     private static boolean welcomeDismiss = false;
     private static int welcomeDelayMs = 0;
+    private static boolean closeWindowsOnOff = ComfortConfig.DEFAULT_CLOSE_WINDOWS;
+    /** the ignition at the last tick, for "close front windows when the car turns off" (-1 unknown) */
+    private static int windowIgn = -1;
 
     private static final CarSettings settings = new CarSettings();
     private static volatile CarCommands commands;
@@ -81,6 +84,7 @@ public final class WelcomeDaemon {
             long gap = currentSleepGap();
             boolean gapWoke = gap - lastSleepGap >= 3000L;
             lastSleepGap = gap;
+            watchIgnitionForWindows(gapWoke);
 
             boolean mobisWoke = false;
             boolean ignWoke = false;
@@ -418,6 +422,49 @@ public final class WelcomeDaemon {
         // CarSettings re-reads the file only when it changed, so this is cheap on every tick
         welcomeDismiss = settings.welcomeDismiss();
         welcomeDelayMs = settings.welcomeDelayMs();
+        closeWindowsOnOff = settings.closeWindowsOnOff();
+    }
+
+    /**
+     * Every tick (200 ms while the car is on): the car takes a window command only for a moment after it is
+     * switched off (seconds; a minute later it ignores it), so this can't wait for the slower standby checks.
+     */
+    private static void watchIgnitionForWindows(boolean sleptSinceLast) {
+        OccupantSignalProbe p = activeProbe;
+        int ign = p == null ? -1 : p.readIgnStatusFast();
+        if (ComfortPolicy.closeWindowsNow(windowIgn, ign, sleptSinceLast, closeWindowsOnOff)) {
+            closeFrontWindows(p);
+        }
+        if (ign == 0 || ign == 1) {
+            windowIgn = ign;
+        } else if (sleptSinceLast) {
+            windowIgn = -1;
+        }
+    }
+
+    private static void closeFrontWindows(final OccupantSignalProbe p) {
+        final CarCommands cmds = commands;
+        final GenFiveCar c = car;
+        if (cmds == null || c == null) return;
+        Thread t = new Thread("ComfortWindows") {
+            @Override
+            public void run() {
+                // a second look, so one odd reading while driving can never close the windows
+                sleepQuietly(150L);
+                int again = p.readIgnStatusFast();
+                if (again != 0) {
+                    log("windows: ignition read off, then " + again + " - not closing");
+                    return;
+                }
+                log("windows: car switched off, closing the front windows (open state driver "
+                        + c.windowState("driver") + ", passenger " + c.windowState("passenger") + ")");
+                cmds.run("window_close", new String[] { "driver" });
+                sleepQuietly(1500L);   // one at a time, like the stock voice command; the test closed both this way
+                cmds.run("window_close", new String[] { "passenger" });
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     private static long currentSleepGap() {

@@ -41,6 +41,7 @@ public final class CarLinkTest {
         public void wheelHeat(int on) { sent.add("wheel=" + on); }
         public void rearDefog(int on) { sent.add("rear=" + on); }
         public void frontDefog(int on) { sent.add("front=" + on); }
+        public void closeWindow(String side) { sent.add("window=" + side); }
         public void hideStartupNotice() throws Exception {
             if (throwNotice) throw new IllegalStateException("factory service down");
             sent.add("notice");
@@ -92,6 +93,14 @@ public final class CarLinkTest {
         run(c, "front_defog", "off");
         check("front defrost off -> 0", "front=0", car.sent.get(car.sent.size() - 1));
         contains("front defrost bad arg refused", "refused: front_defog on|off", run(c, "front_defog", "max"));
+        check("close driver window", "ok driver window closing", run(c, "window_close", "driver"));
+        check("close driver window -> driver", "window=driver", car.sent.get(car.sent.size() - 1));
+        run(c, "window_close", "passenger");
+        check("close passenger window -> passenger", "window=passenger", car.sent.get(car.sent.size() - 1));
+        int sentBefore = car.sent.size();
+        contains("rear windows can't be closed", "refused: window_close driver|passenger", run(c, "window_close", "rear_left"));
+        contains("no open command", "refused: window_close driver|passenger", run(c, "window_close", "open"));
+        check("refused window commands send nothing", sentBefore, car.sent.size());
         check("front defrost reading: 1 on, 0 off, -1 unknown", "1 0 null",
                 GenFiveCar.onOffText(1) + " " + GenFiveCar.onOffText(0) + " " + GenFiveCar.onOffText(-1));
         contains("unknown command refused as permanent", "unknown command", run(c, "charge_door", "open"));
@@ -149,6 +158,7 @@ public final class CarLinkTest {
         check("no file: empty settings", "{}", s.get().toString());
         check("startup notice off by default", false, s.welcomeDismiss());
         check("default delay", 800, s.welcomeDelayMs());
+        check("close windows on by default", true, s.closeWindowsOnOff());
         s.save(new JSONObject("{\"welcome_dismiss\":true,\"welcome_delay_ms\":99999,\"heat_low_f\":48}"));
         check("save creates the folder and file", true, f.isFile());
         check("tmp file gone after save", false, new File(f.getPath() + ".tmp").exists());
@@ -158,6 +168,15 @@ public final class CarLinkTest {
         check("other keys kept", 48, s2.get().optInt("heat_low_f"));
         check("parseConfig sees saved threshold", 48, ComfortEngine.parseConfig(s2.get()).heatLowF);
         check("ComfortConfig default: notice off", false, ComfortConfig.defaults().welcomeDismiss);
+        check("ComfortConfig default: close windows on", true, ComfortConfig.defaults().closeWindowsOnOff);
+        JSONObject off = ComfortEngine.toJson(ComfortConfig.defaults().withCloseWindowsOnOff(false));
+        check("close windows off saved", false, off.getBoolean("close_windows_on_off"));
+        check("close windows off parsed back", false, ComfortEngine.parseConfig(off).closeWindowsOnOff);
+        check("close windows kept by other builders", false,
+                ComfortEngine.parseConfig(off).withFollowTemp(true).withFrontDefogEnabled(false).closeWindowsOnOff);
+        File fw = new File(new File(dir, "sub"), "settings-windows.json");
+        new CarSettings(fw).save(off);
+        check("daemon sees close windows off", false, new CarSettings(fw).closeWindowsOnOff());
 
         // ---- raw reading normalisation (out-of-range values are unknown, not "out of P" / "charging") ----
         check("gear 1 = in P", "1", GenFiveCar.gearText(1));

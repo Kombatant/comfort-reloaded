@@ -72,7 +72,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
     private boolean rearWindowOn, frontDefogOn;
 
     // seats & wheel
-    private CcncViews.Switch swClimate, swFollow, swWheel, swVent, swToast, swPassengerAuto, swRearDefog, swFrontDefog;
+    private CcncViews.Switch swClimate, swFollow, swWheel, swVent, swToast, swPassengerAuto, swRearDefog, swFrontDefog, swCloseWindows;
     private View rowVent, rowFollow;
     private TextView lblOtherSeatsHeader;
     private TextView lblPassengerSub;
@@ -463,6 +463,16 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         rowRearRight = row("Rear right", "Heating. Two-level seats use Low for Medium", optRearRight, false);
         c.addView(rowRearRight);
 
+        c.addView(section("Windows"));
+        swCloseWindows = new CcncViews.Switch(this, current.closeWindowsOnOff, new CcncViews.OnToggle() {
+            @Override
+            public void onToggle(boolean on) {
+                save(current.withCloseWindowsOnOff(on));
+            }
+        });
+        c.addView(row("Close front windows when switched off",
+                "Closes the driver's and front passenger's windows the moment you switch the car off, "
+                        + "before a door opens", swCloseWindows, true));
         c.addView(section("Car"));
         optDriverSide = new CcncViews.Options(this, SIDE_OPTIONS, current.rightHandDrive ? "right" : "left", new CcncViews.OnPick() {
             @Override
@@ -813,6 +823,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         swWheel.setQuiet(c.wheelEnabled);
         swRearDefog.setQuiet(c.rearDefogEnabled);
         swFrontDefog.setQuiet(c.frontDefogEnabled);
+        swCloseWindows.setQuiet(c.closeWindowsOnOff);
         swVent.setQuiet(c.ventEnabled);
         swToast.setQuiet(c.toastOnApply);
 

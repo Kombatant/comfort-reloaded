@@ -71,6 +71,13 @@ final class CarSettings {
         return get().optBoolean("welcome_dismiss", ComfortConfig.defaults().welcomeDismiss);
     }
 
+    static final String KEY_CLOSE_WINDOWS = "close_windows_on_off";
+
+    /** on unless the owner turned it off in Comfort Reloaded */
+    boolean closeWindowsOnOff() {
+        return get().optBoolean(KEY_CLOSE_WINDOWS, ComfortConfig.defaults().closeWindowsOnOff);
+    }
+
     int welcomeDelayMs() {
         int d = get().optInt("welcome_delay_ms", ComfortConfig.defaults().welcomeDelayMs);
         return Math.max(0, Math.min(10000, d));

@@ -35,6 +35,11 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   air and A/C for it as usual. Comfort never switches it off; you do, with the button in the car or on the
   Overview. The electric windshield heater (the wires in the glass, on trims that have it) can't be controlled:
   the head unit neither sees its button nor has a command for it.
+- **Close front windows when switched off** *(on by default)*. The moment you switch the car off, Comfort closes
+  the driver's and the front passenger's windows (the driver's first, the passenger's 1.5 s later), with the
+  same full-close command as the car's voice control. It has to be quick: the car takes the command only for a
+  moment after it is switched off (a minute later it ignores it), so it happens before you open a door. The
+  rear windows can't be controlled. Turn it off under Seats & Wheel → Windows.
 - **Follow outside temperature** *(off by default)*. Keeps stepping the seats and wheel during the drive when
   the temperature crosses a threshold. It needs a 1 °C / 2 °F margin past the threshold, held for a minute, so
   a reading hovering on a threshold doesn't toggle anything. Adjust a seat or the wheel by hand and Comfort
