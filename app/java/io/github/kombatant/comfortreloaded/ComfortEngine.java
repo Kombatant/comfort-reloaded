@@ -163,7 +163,6 @@ public final class ComfortEngine {
     private final List<Listener> listeners = new ArrayList<Listener>();
     private final ComfortPolicy.DriveTracker driveTracker = new ComfortPolicy.DriveTracker();
     private final TempFollower follower = new TempFollower();
-    private boolean followActive;
     private final ComfortPolicy.PassengerBoardingTracker boardingTracker =
             new ComfortPolicy.PassengerBoardingTracker();
     private final ComfortPolicy.WelcomeTracker welcomeTracker =
@@ -449,14 +448,19 @@ public final class ComfortEngine {
 
     public void onVehiclePowerOff() {
         mobisAwake = false;
-        driveTracker.onPowerOff();
-        boardingTracker.reset();
+        resetClimateForBoot();
         welcomeTracker.onScreenOff();
         welcomeAttempts = 0;
         outOfParkWelcomeChecks = 0;
+        wakeWorker();
+    }
+
+    private void resetClimateForBoot() {
+        driveTracker.onPowerOff();
+        boardingTracker.reset();
+        follower.restart(SystemClock.elapsedRealtime());
         tempTimeoutRetries = 0;
         showingAccStandbyNote = false;
-        wakeWorker();
     }
 
     public void onSupervisorPing() {
@@ -590,11 +594,9 @@ public final class ComfortEngine {
                 if (lastEngineSleepGap != Long.MIN_VALUE && sleepGap - lastEngineSleepGap >= 3000L) {
                     mobisAwake = isDisplayOn();
                     occupancyClient.notifyWake();
-                    boardingTracker.reset();
+                    resetClimateForBoot();
                     welcomeAttempts = 0;
                     outOfParkWelcomeChecks = 0;
-                    tempTimeoutRetries = 0;
-                    showingAccStandbyNote = false;
                 }
                 lastEngineSleepGap = sleepGap;
 
@@ -693,23 +695,17 @@ public final class ComfortEngine {
                 if (cabin.mobisSleeping == 1) {
                     mobisAwake = false;
                     if (!carOn) {
-                        driveTracker.onPowerOff();
-                        boardingTracker.reset();
+                        resetClimateForBoot();
                         welcomeTracker.onScreenOff();
                         welcomeAttempts = 0;
                         outOfParkWelcomeChecks = 0;
-                        tempTimeoutRetries = 0;
-                        showingAccStandbyNote = false;
                     }
                     lastEngineMobisSleeping = 1;
                 } else if (cabin.mobisSleeping == 0) {
                     mobisAwake = true;
                     if (lastEngineMobisSleeping == 1) {
                         if (!carOn) {
-                            driveTracker.onPowerOff();
-                            boardingTracker.reset();
-                            tempTimeoutRetries = 0;
-                            showingAccStandbyNote = false;
+                            resetClimateForBoot();
                         }
                         welcomeTracker.onScreenOn(SystemClock.elapsedRealtime());
                         welcomeAttempts = 0;
@@ -729,13 +725,17 @@ public final class ComfortEngine {
                     boardingTracker.reset();
                 }
 
-                if (manualClimate || (config.climateEnabled && startSession)) {
+                boolean runClimate = manualClimate || (config.climateEnabled && startSession);
+                if (runClimate) {
                     showingAccStandbyNote = false;
                     runClimateSequence(api, manualClimate);
-                } else if (boardingTracker.shouldTriggerLateBoarding(
+                }
+
+                followTick(api, v, cabin, presence, interactive);
+                if (!runClimate && !follower.isManual("passenger") && boardingTracker.shouldTriggerLateBoarding(
                         config, v, interactive, cabin.ignOn, presence)) {
                     runPassengerBoardingSequence(api, v, presence);
-                } else if (config.climateEnabled
+                } else if (!runClimate && config.climateEnabled
                         && !driveTracker.isCompleted()
                         && ComfortPolicy.isPluggedInAccStandby(v, interactive, cabin.ignOn)) {
                     String ambDisp = ComfortPolicy.formatAmbientDisplay(v, isMetricUnits());
@@ -750,9 +750,6 @@ public final class ComfortEngine {
                     showingAccStandbyNote = false;
                     lastClimateStatus = "Waiting for vehicle start";
                 }
-
-                // 3. Follow outside temperature for the rest of the drive (option, off by default)
-                followTick(api, v, cabin, presence, interactive);
 
                 notifyListeners();
                 long pollSleepMs = (config.welcomeDismiss && welcomeTracker.isPending())
@@ -969,6 +966,7 @@ public final class ComfortEngine {
         tempTimeoutRetries = 0;
         ComfortPolicy.Plan plan = ComfortPolicy.evaluateClimate(
                 config, v, presence, seatCaps, isMetricUnits());
+        if (!manual) plan = follower.automaticPlan(plan);
         String ambient = ComfortPolicy.formatAmbientDisplay(v, isMetricUnits());
         if (plan.actions.isEmpty()) {
             driveTracker.markCompleted();
@@ -979,7 +977,7 @@ public final class ComfortEngine {
         }
 
         boolean appliedAll = executeActionsWithRetry(api, plan.actions);
-        follower.onComfortApplied(SystemClock.elapsedRealtime());
+        follower.onComfortApplied(SystemClock.elapsedRealtime(), appliedAll ? lastReadings : null, seatCaps);
         driveTracker.markCompleted();
         boardingTracker.onSessionClimateEvaluated(config, presence);
         lastClimateStatus = stamp(plan.summary + (appliedAll ? "" : " (partial)"));
@@ -1035,7 +1033,7 @@ public final class ComfortEngine {
             return;
         }
         boolean appliedAll = executeActionsWithRetry(api, plan.actions);
-        follower.onComfortApplied(SystemClock.elapsedRealtime());
+        follower.onComfortApplied(SystemClock.elapsedRealtime(), appliedAll ? lastReadings : null, seatCaps);
         lastClimateStatus = stamp(plan.summary + (appliedAll ? "" : " (partial)"));
         Log.i(TAG, "[comfort-reloaded] " + lastClimateStatus);
         if (config.toastOnApply) {
@@ -1043,11 +1041,6 @@ public final class ComfortEngine {
         }
     }
 
-    /**
-     * Follow outside temperature: once the start-of-drive climate has run, step the seats and wheel along with the
-     * outside temperature ({@link TempFollower}). A change the driver makes to a seat or the wheel turns the option
-     * off and leaves their setting alone.
-     */
     private void followTick(CarLink api, Map<String, String> v, OccupantSignalProbe.CabinState cabin,
             OccupantSignalProbe.PassengerPresence presence, boolean interactive) {
         boolean session = ComfortPolicy.isActiveClimateSession(v, interactive, cabin.ignOn);
@@ -1061,31 +1054,19 @@ public final class ComfortEngine {
             lastFollowState = state;
             note(api, "follow outside temperature: " + state);
         }
-        boolean active = "on".equals(state);
+        if (!config.climateEnabled || !session || !driveTracker.isCompleted()) {
+            follower.reset();
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
-        if (!active) {
-            if (followActive) follower.reset();
-            followActive = false;
-            return;
-        }
-        if (!followActive) {
-            follower.restart(now);
-            followActive = true;
-            return;
-        }
         boolean metric = isMetricUnits();
         float t = metric ? ComfortPolicy.readAmbientC(v) : ComfortPolicy.readAmbientF(v);
         TempFollower.Result r = follower.tick(config, v, t, metric, presence, seatCaps, now);
-        if (r.type == TempFollower.MANUAL) {
-            applyUserConfig(config.withFollowTemp(false));
-            follower.reset();
-            followActive = false;
-            String msg = "Follow outside temperature turned off: you changed " + TempFollower.controlName(r.control);
+        if (r.type == TempFollower.MANUAL && config.followTemp) {
+            String msg = "Auto climate paused for " + TempFollower.controlName(r.control) + " until the head unit restarts";
             lastClimateStatus = stamp(msg);
             Log.i(TAG, "[comfort] " + msg);
-            note(api, "follow: turned itself off, " + TempFollower.describeControl(r.control) + " changed by hand ("
-                    + r.detail + ")");
-            CarLink.toast(appContext, "Comfort Reloaded: " + msg);
+            if (config.toastOnApply) CarLink.toast(appContext, "Comfort Reloaded: " + msg);
         } else if (r.type == TempFollower.APPLY) {
             note(api, "follow: " + r.summary);
             boolean ok = executeFollowActions(api, r);
@@ -1144,7 +1125,7 @@ public final class ComfortEngine {
     }
 
     /**
-     * one try per change (two-level rear seats get High for Medium); a change that failed for a passing reason
+     * one try per change (two-level rear seats get Low for Medium); a change that failed for a passing reason
      * (daemon restarting, car busy) is tried again at the next follow step
      */
     private boolean executeFollowActions(CarLink api, TempFollower.Result r) {
@@ -1159,6 +1140,7 @@ public final class ComfortEngine {
                 if (msg.contains("two levels") && "medium".equals(a.level)) {
                     try {
                         api.command(a.command, a.target, ComfortPolicy.fallbackTwoStep(a.level));
+                        follower.onTwoStepFallback(a.target);
                         continue;
                     } catch (IOException e2) {
                         msg = String.valueOf(e2.getMessage());

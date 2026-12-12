@@ -381,7 +381,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
             }
         });
         rowFollow = row("Follow outside temperature",
-                "Keeps adjusting during the drive when the temperature crosses a threshold. Turns itself off if you change a seat or the wheel yourself",
+                "Adjusts as the temperature changes. A manual change pauses only that seat or the wheel until the head unit restarts",
                 swFollow, true);
         c.addView(rowFollow);
         swWheel = new CcncViews.Switch(this, current.wheelEnabled, new CcncViews.OnToggle() {

@@ -26,8 +26,7 @@ public final class ComfortConfig {
     public final int ventMedF;
     public final int ventHighF;
     public final boolean toastOnApply;
-    /** keep adjusting seats and wheel during the drive as the outside temperature changes (off by default;
-     *  the engine turns it off again when the driver changes a seat or the wheel by hand) */
+    /** keep adjusting seats and wheel during the drive as the outside temperature changes (off by default) */
     public final boolean followTemp;
     /** the driver sits on the right: only mirrors the seat icons and cell order in the UI (off by default) */
     public final boolean rightHandDrive;

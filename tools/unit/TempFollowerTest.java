@@ -107,13 +107,78 @@ public final class TempFollowerTest {
         check("Comfort's own change isn't manual", TempFollower.NONE, f.tick(cfg, colder, 30, false, NOBODY, CAPS, t += 16000).type);
         check("... and after the car settled", TempFollower.NONE, f.tick(cfg, colder, 30, false, NOBODY, CAPS, t += 3000).type);
 
-        // ---- the driver turns the wheel off: the option goes off ----
         Map<String, String> wheelOff = car(2, 1, 2, 0, 0);
         r = f.tick(cfg, wheelOff, 30, false, NOBODY, CAPS, t += 3000);
         check("driver changed the wheel: MANUAL", TempFollower.MANUAL, r.type);
         check("... which control", "wheel", r.control);
         check("... said plainly", "the steering wheel heat", TempFollower.controlName(r.control));
         check("a seat by hand: named", "the rear left seat", TempFollower.controlName("rear_left"));
+
+        ComfortConfig match = cfg.withPassengerPolicy(ComfortConfig.POLICY_MATCH);
+        f = new TempFollower();
+        f.restart(0);
+        Map<String, String> medium = car(2, 2, 2, 0, 1);
+        Map<String, String> passengerHigh = car(2, 3, 2, 0, 1);
+        f.tick(match, medium, 3, true, NOBODY, CAPS, t = 16000);
+        r = f.tick(match, passengerHigh, 3, true, NOBODY, CAPS, t += 3000);
+        check("at 3°C passenger changes medium to high", "passenger", r.control);
+        f.tick(match, passengerHigh, -6, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, passengerHigh, -6, true, NOBODY, CAPS, t += 61000);
+        check("driver still steps up", "seat_heat driver high", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> allHigh = car(3, 3, 2, 0, 1);
+        f.tick(match, allHigh, -6, true, NOBODY, CAPS, t += 16000);
+        f.tick(match, allHigh, 15, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, allHigh, 15, true, NOBODY, CAPS, t += 61000);
+        check("passenger stays manual even after thresholds matched high",
+                "seat_heat driver off; seat_heat rear_left off; wheel_heat off", acts(r));
+        f.restart(t);
+        f.tick(match, medium, 3, true, NOBODY, CAPS, t += 16000);
+        f.tick(match, medium, 15, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, medium, 15, true, NOBODY, CAPS, t += 61000);
+        check("new boot follows passenger again",
+                "seat_heat driver off; seat_heat passenger off; seat_heat rear_left off; wheel_heat off", acts(r));
+
+        f.restart(t);
+        f.tick(match, medium, 3, true, NOBODY, CAPS, t += 16000);
+        f.tick(match, medium, -6, true, NOBODY, CAPS, t += 3000);
+        f.tick(match, passengerHigh, -6, true, NOBODY, CAPS, t += 30000);
+        r = f.tick(match, passengerHigh, -6, true, NOBODY, CAPS, t += 31000);
+        check("driver keeps the pending step", "seat_heat driver high", acts(r));
+
+        f = new TempFollower();
+        f.onComfortApplied(0, medium, CAPS);
+        Map<String, String> twoChanges = car(2, 0, 2, 0, 0);
+        f.tick(match, twoChanges, 3, true, NOBODY, CAPS, t = 16000);
+        check("passenger off after verified startup is manual", true, f.isManual("passenger"));
+        check("wheel off on the same poll is also manual", true, f.isManual("wheel"));
+        check("unchanged driver still automatic", false, f.isManual("driver"));
+        check("no repeated manual event", TempFollower.NONE,
+                f.tick(match, twoChanges, 3, true, NOBODY, CAPS, t += 3000).type);
+        f.reset();
+        Map<String, String> cabinOff = car(0, 0, 0, 0, 0);
+        cabinOff.put("outside_temp", "3");
+        ComfortPolicy.Plan resumed = f.automaticPlan(ComfortPolicy.evaluateClimate(match, cabinOff, NOBODY, CAPS, true));
+        check("resuming the cabin without booting respects both overrides",
+                "[seat_heat driver medium, seat_heat rear_left medium]", resumed.actions.toString());
+        f.tick(match, cabinOff, 30, true, NOBODY, CAPS, t += 16000);
+        f.tick(match, cabinOff, 30, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, cabinOff, 30, true, NOBODY, CAPS, t += 61000);
+        check("passenger override covers ventilation too", "seat_vent driver medium", acts(r));
+        f.onComfortApplied(t);
+        Map<String, String> venting = car(-2, 0, 0, 0, 0);
+        f.tick(match, venting, 2, true, NOBODY, CAPS, t += 16000);
+        r = f.tick(match, venting, 2, true, NOBODY, CAPS, t += 61000);
+        check("wheel and passenger stay manual after a follow step",
+                "seat_heat driver medium; seat_heat rear_left medium", acts(r));
+
+        f.restart(t);
+        ComfortConfig startOnly = detect.withFollowTemp(false);
+        f.tick(startOnly, medium, 3, true, NOBODY, CAPS, t += 16000);
+        f.tick(startOnly, twoChanges, 3, true, NOBODY, CAPS, t += 3000);
+        check("manual passenger off blocks late boarding even without follow", true, f.isManual("passenger"));
+        check("disabled follow never steps other controls", TempFollower.NONE,
+                f.tick(startOnly, twoChanges, 30, true, NOBODY, CAPS, t += 61000).type);
 
         // ---- a drive that warms up, with ventilation later ----
         f = new TempFollower();
@@ -158,6 +223,23 @@ public final class TempFollowerTest {
         r = f.tick(cfg, cold, 44, false, NOBODY, CAPS, t += 61000);
         check("two-level rear High is recognised and stepped down",
                 "seat_heat driver low; seat_heat passenger off; seat_heat rear_left low", acts(r));
+
+        f.restart(t);
+        Map<String, String> allOff = car(0, 0, 0, 0, 0);
+        f.tick(match, allOff, 15, true, NOBODY, CAPS, t += 16000);
+        f.tick(match, allOff, 3, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, allOff, 3, true, NOBODY, CAPS, t += 61000);
+        check("follow requests medium and wheel heat",
+                "seat_heat driver medium; seat_heat passenger medium; seat_heat rear_left medium; wheel_heat on", acts(r));
+        f.onTwoStepFallback("rear_left");
+        f.onComfortApplied(t);
+        Map<String, String> actual = car(2, 2, 1, 0, 0);
+        f.tick(match, actual, 3, true, NOBODY, CAPS, t += 16000);
+        check("unchanged wheel after a no-op isn't manual", false, f.isManual("wheel"));
+        check("two-level fallback to low isn't manual", false, f.isManual("rear_left"));
+        f.tick(match, actual, 15, true, NOBODY, CAPS, t += 3000);
+        r = f.tick(match, actual, 15, true, NOBODY, CAPS, t += 61000);
+        check("fallback seat follows the next change", "seat_heat driver off; seat_heat passenger off; seat_heat rear_left off", acts(r));
 
         // ---- °C ----
         ComfortConfig c = cfg;   // defaults in °C: heat -4/3/10, wheel 7

@@ -1,9 +1,11 @@
 package io.github.kombatant.comfortreloaded;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * "Follow outside temperature" (off by default): after the start-of-drive climate has run, keeps the seats and
@@ -16,8 +18,7 @@ import java.util.Map;
  *   doesn't toggle it. Either way the new band has to hold for a minute.
  * - Only seats and the wheel that are still where Comfort put them are changed (a seat Bluelink set higher at
  *   the start is left as it is).
- * - Any change to a seat or the wheel that Comfort didn't make is the driver's: {@link #tick} answers MANUAL and
- *   the engine turns this option off.
+ * - A manual change takes just that seat (both heat and ventilation) or the wheel out of automation until boot.
  *
  * Seat states are encoded as numbers: heat level 1..3, ventilation -1..-3, off 0; the wheel 1 on / 0 off.
  */
@@ -56,18 +57,35 @@ final class TempFollower {
     private Map<String, Integer> candidate;
     private long candidateSince;
     private long graceUntil;
+    private final Set<String> manualControls = new HashSet<String>();
+    private final Set<String> twoStepSeats = new HashSet<String>();
     private final Map<String, Integer> stepFrom = new LinkedHashMap<String, Integer>();   // last APPLY: key -> before
     private final Map<String, Integer> failures = new LinkedHashMap<String, Integer>();
     private String event;   // something worth a log line since the last takeEvent()
 
-    /** a new drive (or the option was just turned on): forget everything, wait for the car to settle */
     synchronized void restart(long now) {
-        baseline = null;
-        lastDesired = null;
-        candidate = null;
-        stepFrom.clear();
-        failures.clear();
+        manualControls.clear();
+        twoStepSeats.clear();
+        reset();
         graceUntil = now + GRACE_MS;
+    }
+
+    synchronized boolean isManual(String key) {
+        return manualControls.contains(key);
+    }
+
+    synchronized ComfortPolicy.Plan automaticPlan(ComfortPolicy.Plan plan) {
+        if (manualControls.isEmpty()) return plan;
+        List<ComfortPolicy.Action> actions = new ArrayList<ComfortPolicy.Action>();
+        List<String> summary = new ArrayList<String>();
+        for (ComfortPolicy.Action action : plan.actions) {
+            String key = "wheel_heat".equals(action.command) ? "wheel" : action.target;
+            if (manualControls.contains(key)) continue;
+            actions.add(action);
+            summary.add(action.toString().replace('_', ' '));
+        }
+        if (actions.size() == plan.actions.size()) return plan;
+        return new ComfortPolicy.Plan(actions, actions.isEmpty() ? "Keeping manual settings" : join(summary));
     }
 
     /**
@@ -99,11 +117,25 @@ final class TempFollower {
         event = event == null ? e : event + "; " + e;
     }
 
-    /** Comfort just changed some controls itself (start of drive, passenger boarding, Run Now, a follow step) */
     synchronized void onComfortApplied(long now) {
-        baseline = null;
         candidate = null;
         graceUntil = now + GRACE_MS;
+    }
+
+    synchronized void onTwoStepFallback(String key) {
+        twoStepSeats.add(key);
+    }
+
+    private boolean matchesPlan(String key, int actual, int planned) {
+        if (twoStepSeats.contains(key) && Math.abs(planned) == 2) return actual == planned / 2;
+        return same(key, actual, planned);
+    }
+
+    synchronized void onComfortApplied(long now, Map<String, String> verified,
+            OccupantSignalProbe.SeatCapabilities caps) {
+        stepFrom.clear();
+        baseline = verified == null ? null : observe(verified, caps);
+        onComfortApplied(now);
     }
 
     /** the option is off or no drive is active */
@@ -111,6 +143,8 @@ final class TempFollower {
         baseline = null;
         lastDesired = null;
         candidate = null;
+        stepFrom.clear();
+        failures.clear();
         graceUntil = 0L;
     }
 
@@ -123,40 +157,42 @@ final class TempFollower {
         Map<String, Integer> cur = observe(readings, caps);
         boolean tempOk = metric ? ComfortPolicy.validAmbientC(temp) : ComfortPolicy.validAmbientF(temp);
 
-        if (baseline == null) {
-            baseline = cur;
-            if (lastDesired == null && tempOk) start(cfg, temp, metric, presence, caps, cur);
-            return Result.NOTHING;
-        }
-
-        // the driver (or a passenger) changed something: the option goes off
+        cur.keySet().removeAll(manualControls);
+        if (baseline == null) baseline = new LinkedHashMap<String, Integer>();
+        Result change = Result.NOTHING;
         for (Map.Entry<String, Integer> e : cur.entrySet()) {
-            Integer was = baseline.get(e.getKey());
-            if (was == null) {
-                baseline.put(e.getKey(), e.getValue());   // first time this control reads: just note it
-            } else if (!was.equals(e.getValue())) {
-                return new Result(MANUAL, e.getKey(), null, null, null,
-                        "was " + stateName(e.getKey(), was) + ", now " + stateName(e.getKey(), e.getValue()));
-            }
+            String key = e.getKey();
+            Integer was = baseline.put(key, e.getValue());
+            Integer expected = stepFrom.remove(key) != null && lastDesired != null ? lastDesired.get(key) : null;
+            if (was == null || was.equals(e.getValue())) continue;
+            if (expected != null && matchesPlan(key, e.getValue(), expected)) continue;
+            manualControls.add(key);
+            if (lastDesired != null) lastDesired.remove(key);
+            if (candidate != null) candidate.remove(key);
+            String detail = "was " + stateName(key, was) + ", now " + stateName(key, e.getValue());
+            note(describeControl(key) + " manual until next boot (" + detail + ")");
+            if (change.type == NONE) change = new Result(MANUAL, key, null, null, null, detail);
         }
 
-        if (!tempOk) {
+        if (!cfg.followTemp || !tempOk) {
+            if (!cfg.followTemp) lastDesired = null;
             candidate = null;   // a gap in the temperature doesn't count towards the minute
-            return Result.NOTHING;
+            return change;
         }
         if (lastDesired == null) {
             start(cfg, temp, metric, presence, caps, cur);
-            return Result.NOTHING;
+            return change;
         }
 
         // a control with no plan yet (it didn't read when follow started, or it was just switched on in the
         // settings) starts from what it shows now, like at the start
-        takeOn(desired(cfg, temp, metric, presence, caps), cur);
+        Map<String, Integer> now1 = desired(cfg, temp, metric, presence, caps);
+        now1.keySet().removeAll(manualControls);
+        takeOn(now1, cur);
 
         // what the thresholds want: switching on or up at the threshold, like the start of the drive; switching
         // off or down only once the temperature is a margin past it, so a hovering reading changes nothing
         float m = metric ? 1f : 2f;
-        Map<String, Integer> now1 = desired(cfg, temp, metric, presence, caps);
         Map<String, Integer> colder = desired(cfg, temp - m, metric, presence, caps);
         Map<String, Integer> warmer = desired(cfg, temp + m, metric, presence, caps);
         Map<String, Integer> settled = new LinkedHashMap<String, Integer>();
@@ -169,16 +205,16 @@ final class TempFollower {
         if (settled.equals(lastDesired)) {
             if (candidate != null) note("back within the thresholds at " + label + ", nothing to change");
             candidate = null;
-            return Result.NOTHING;
+            return change;
         }
         if (candidate == null || !candidate.equals(settled)) {
             candidate = settled;
             candidateSince = now;
             note("at " + label + " the thresholds want " + diff(lastDesired, settled)
                     + "; changing it if that holds for " + STABLE_MS / 1000 + " s");
-            return Result.NOTHING;
+            return change;
         }
-        if (now - candidateSince < STABLE_MS) return Result.NOTHING;
+        if (now - candidateSince < STABLE_MS) return change;
 
         List<ComfortPolicy.Action> actions = new ArrayList<ComfortPolicy.Action>();
         List<String> keys = new ArrayList<String>();
@@ -197,8 +233,8 @@ final class TempFollower {
                 continue;
             }
             // only controls still where Comfort's last plan put them (a two-level rear seat reads 2 for High)
-            if (!same(k, now0, before)) continue;
-            if (same(k, now0, want)) continue;
+            if (!matchesPlan(k, now0, before)) continue;
+            if (matchesPlan(k, now0, want)) continue;
             ComfortPolicy.Action a = action(k, want, now0);
             if (a != null) {
                 actions.add(a);
@@ -209,7 +245,7 @@ final class TempFollower {
         }
         lastDesired = settled;
         candidate = null;
-        if (actions.isEmpty()) return Result.NOTHING;
+        if (actions.isEmpty()) return change;
         return new Result(APPLY, null, actions, keys, "Outside now " + label + ": " + join(notes), null);
     }
 
@@ -222,6 +258,7 @@ final class TempFollower {
             OccupantSignalProbe.PassengerPresence presence, OccupantSignalProbe.SeatCapabilities caps,
             Map<String, Integer> cur) {
         Map<String, Integer> want = desired(cfg, temp, metric, presence, caps);
+        want.keySet().removeAll(manualControls);
         lastDesired = new LinkedHashMap<String, Integer>();
         takeOn(want, cur);
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";

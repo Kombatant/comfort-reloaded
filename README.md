@@ -37,8 +37,9 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   the head unit neither sees its button nor has a command for it.
 - **Follow outside temperature** *(off by default)*. Keeps stepping the seats and wheel during the drive when
   the temperature crosses a threshold. It needs a 1 °C / 2 °F margin past the threshold, held for a minute, so
-  a reading hovering on a threshold doesn't toggle anything. Any seat or wheel change you make by hand turns
-  it off.
+  a reading hovering on a threshold doesn't toggle anything. Adjust a seat or the wheel by hand and Comfort
+  leaves just that control alone until the head unit restarts (including QuickBoot). For a seat, this covers
+  both heating and ventilation. The other controls keep following the temperature, and the Follow switch stays on.
 - **Passenger and rear seats.** The front passenger can be Off, one step gentler than the driver, or match the
   driver, and only when the seat sensors detect someone (also when they sit down later). Rear heated seats
   have the same choices.
