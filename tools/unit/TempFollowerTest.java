@@ -1,6 +1,7 @@
 package io.github.kombatant.comfortreloaded;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Host tests for "Follow outside temperature" (TempFollower) and the followTemp setting. */
@@ -285,6 +286,77 @@ public final class TempFollowerTest {
         f.tick(c, wheelOff2, 11.5f, true, NOBODY, CAPS, t += 3000);
         r = f.tick(c, wheelOff2, 11.5f, true, NOBODY, CAPS, t += 61000);
         check("11.5 °C: seats off", "seat_heat driver off; seat_heat rear_left off", acts(r));
+
+        // ---- the temperature keeps dropping during the minute: the minute keeps running, and what applies at
+        //      its end is what the temperature asks for then (0.3.14) ----
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, garage, 14f, true, NOBODY, CAPS, t = 16000);
+        long crossed = t += 3000;
+        check("7 °C: wheel and seats wanted, minute starts", TempFollower.NONE,
+                f.tick(c, garage, 7f, true, NOBODY, CAPS, t).type);
+        check("3 °C within the minute: still waiting", TempFollower.NONE,
+                f.tick(c, garage, 3f, true, NOBODY, CAPS, t += 20000).type);
+        check("... the minute wasn't restarted", TempFollower.NONE,
+                f.tick(c, garage, 3f, true, NOBODY, CAPS, t = crossed + 59000).type);
+        r = f.tick(c, garage, 3f, true, NOBODY, CAPS, t = crossed + 60000);
+        check("a minute after crossing 7 °C: the settings for 3 °C",
+                "seat_heat driver medium; seat_heat passenger low; seat_heat rear_left medium; wheel_heat on", acts(r));
+
+        // same from the seat threshold: crossing the wheel threshold too doesn't restart the minute
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, garage, 14f, true, NOBODY, CAPS, t = 16000);
+        f.tick(c, garage, 10f, true, NOBODY, CAPS, crossed = t += 3000);
+        f.tick(c, garage, 7f, true, NOBODY, CAPS, t += 40000);
+        r = f.tick(c, garage, 6f, true, NOBODY, CAPS, t = crossed + 60000);
+        check("seat threshold then wheel threshold: one minute from the first",
+                "seat_heat driver low; seat_heat rear_left low; wheel_heat on", acts(r));
+
+        // a reading bouncing on the wheel threshold (7.0 / 7.5) doesn't restart the minute
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, garage, 14f, true, NOBODY, CAPS, t = 16000);
+        crossed = t += 3000;
+        for (int i = 0; i < 19; i++) {
+            check("bouncing 7.0/7.5: waiting (" + i + ")", TempFollower.NONE,
+                    f.tick(c, garage, i % 2 == 0 ? 7f : 7.5f, true, NOBODY, CAPS, t = crossed + i * 3000L).type);
+        }
+        r = f.tick(c, garage, 7.5f, true, NOBODY, CAPS, t = crossed + 60000);
+        check("bouncing 7.0/7.5: on after the minute", "seat_heat driver low; seat_heat rear_left low; wheel_heat on",
+                acts(r));
+
+        // ... but going back a margin past the threshold drops that part; the rest still applies on time
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, garage, 14f, true, NOBODY, CAPS, t = 16000);
+        f.tick(c, garage, 7f, true, NOBODY, CAPS, crossed = t += 3000);
+        f.tick(c, garage, 8.5f, true, NOBODY, CAPS, t += 20000);
+        r = f.tick(c, garage, 8.5f, true, NOBODY, CAPS, t = crossed + 60000);
+        check("back to 8.5 °C during the minute: seats only", "seat_heat driver low; seat_heat rear_left low", acts(r));
+
+        // turning back the other way restarts the minute
+        f = new TempFollower();
+        f.restart(0);
+        f.tick(c, seatsOn, 10f, true, NOBODY, CAPS, t = 16000);
+        f.tick(c, seatsOn, 7f, true, NOBODY, CAPS, crossed = t += 3000);   // wheel on wanted
+        f.tick(c, seatsOn, 12f, true, NOBODY, CAPS, t += 20000);           // now seats off: the other way
+        check("the other way: the minute starts again", TempFollower.NONE,
+                f.tick(c, seatsOn, 12f, true, NOBODY, CAPS, t = crossed + 60000).type);
+        r = f.tick(c, seatsOn, 12f, true, NOBODY, CAPS, t = crossed + 20000 + 60000);
+        check("... and applies a minute after turning", "seat_heat driver off; seat_heat rear_left off", acts(r));
+
+        Map<String, Integer> from = new LinkedHashMap<String, Integer>();
+        from.put("driver", 1);
+        from.put("wheel", 0);
+        Map<String, Integer> up = new LinkedHashMap<String, Integer>(from);
+        up.put("wheel", 1);
+        Map<String, Integer> further = new LinkedHashMap<String, Integer>(up);
+        further.put("driver", 2);
+        Map<String, Integer> down = new LinkedHashMap<String, Integer>(from);
+        down.put("driver", 0);
+        check("sameWay: further the same way", true, TempFollower.sameWay(from, up, further));
+        check("sameWay: the other way", false, TempFollower.sameWay(from, up, down));
 
         // ventilation the other way round: on at the threshold, off a margin below it
         check("vent on at the threshold", -1, TempFollower.withMargin(0, -1, -1, -1));

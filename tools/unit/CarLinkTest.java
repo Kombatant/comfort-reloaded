@@ -178,6 +178,54 @@ public final class CarLinkTest {
         new CarSettings(fw).save(off);
         check("daemon sees close windows off", false, new CarSettings(fw).closeWindowsOnOff());
 
+        // ---- a failed read is never "nothing saved" (Follow outside temperature turned itself off) ----
+        File fr = new File(new File(dir, "sub"), "settings-read.json");
+        CarSettings sr = new CarSettings(fr);
+        sr.save(new JSONObject("{\"climate_follow_temp\":true,\"welcome_dismiss\":true}"));
+        CarSettings sr2 = new CarSettings(fr);
+        check("follow on read back", true, ComfortEngine.parseConfig(sr2.read()).followTemp);
+        java.io.FileOutputStream w = new java.io.FileOutputStream(fr);
+        w.write("{\"climate_follow_temp\":true,\"welcome_dismiss\":false}".getBytes("UTF-8"));
+        w.close();
+        fr.setLastModified(fr.lastModified() + 5000L);   // a new mtime, so it's read again
+        boolean canBlock = fr.setReadable(false, false) && !fr.canRead();   // not as root
+        if (canBlock) {
+            boolean threwRead = false;
+            try {
+                sr2.read();
+            } catch (Exception e) {
+                threwRead = true;
+            }
+            check("unreadable file: read() throws instead of returning {}", true, threwRead);
+            check("unreadable file: the daemon keeps the last values", true, sr2.welcomeDismiss());
+            check("unreadable file: still follow on", true, sr2.get().optBoolean("climate_follow_temp"));
+            fr.setReadable(true, false);
+            check("readable again: the change is read", false, sr2.welcomeDismiss());
+        } else {
+            System.out.println("SKIP unreadable-file checks (running as root?)");
+            fr.setReadable(true, false);
+        }
+        File fe = new File(new File(dir, "sub"), "settings-empty.json");
+        new java.io.FileOutputStream(fe).close();
+        check("empty file: nothing saved", "{}", new CarSettings(fe).read().toString());
+        fe.delete();
+        fr.delete();
+
+        // ---- an edit saves only what it changed ----
+        JSONObject owner = new JSONObject("{\"climate_follow_temp\":true,\"heat_low_c\":12,\"heat_high_c\":-5,"
+                + "\"front_defog_enabled\":false}");
+        ComfortConfig stale = ComfortConfig.defaults();   // the app just started and couldn't read the settings yet
+        JSONObject merged = ComfortEngine.mergeEdit(owner, stale, stale.withWheelEnabled(false));
+        check("edit from the defaults: follow stays on", true, ComfortEngine.parseConfig(merged).followTemp);
+        check("... thresholds kept", 12, merged.getInt("heat_low_c"));
+        check("... front defrost kept off", false, merged.getBoolean("front_defog_enabled"));
+        check("... the edit itself saved", false, merged.getBoolean("wheel_enabled"));
+        check("turning follow off is saved", false, ComfortEngine.parseConfig(ComfortEngine.mergeEdit(owner,
+                ComfortEngine.parseConfig(owner), ComfortEngine.parseConfig(owner).withFollowTemp(false))).followTemp);
+        check("turning follow on is saved", true, ComfortEngine.mergeEdit(new JSONObject(), stale,
+                stale.withFollowTemp(true)).getBoolean("climate_follow_temp"));
+        check("no saved file: the edit alone", 1, ComfortEngine.mergeEdit(null, stale, stale.withWheelEnabled(false)).length());
+
         // ---- raw reading normalisation (out-of-range values are unknown, not "out of P" / "charging") ----
         check("gear 1 = in P", "1", GenFiveCar.gearText(1));
         check("gear 0 = out of P", "0", GenFiveCar.gearText(0));

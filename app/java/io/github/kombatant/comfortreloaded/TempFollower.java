@@ -1,6 +1,7 @@
 package io.github.kombatant.comfortreloaded;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,7 +16,9 @@ import java.util.Set;
  * Rules:
  * - A seat or the wheel comes on (or up) at its threshold, as at the start of the drive; it goes off (or down)
  *   only once the temperature is a margin (1 °C / 2 °F) past the threshold, so a reading hovering on a threshold
- *   doesn't toggle it. Either way the new band has to hold for a minute.
+ *   doesn't toggle it. Either way the change has to hold for a minute. If the temperature moves on the same way
+ *   during that minute (it keeps dropping past another threshold), the minute keeps running and what applies at
+ *   its end is what the temperature then asks for; it starts again only if things go the other way.
  * - Only seats and the wheel that are still where Comfort put them are changed (a seat Bluelink set higher at
  *   the start is left as it is).
  * - A manual change takes just that seat (both heat and ventilation) or the wheel out of automation until boot.
@@ -191,15 +194,19 @@ final class TempFollower {
         takeOn(now1, cur);
 
         // what the thresholds want: switching on or up at the threshold, like the start of the drive; switching
-        // off or down only once the temperature is a margin past it, so a hovering reading changes nothing
+        // off or down only once the temperature is a margin past it, so a hovering reading changes nothing. A
+        // change that is already waiting is held the same way: it's dropped only once the temperature is a margin
+        // back past its threshold, so a reading bouncing on a threshold doesn't restart the minute.
         float m = metric ? 1f : 2f;
         Map<String, Integer> colder = desired(cfg, temp - m, metric, presence, caps);
         Map<String, Integer> warmer = desired(cfg, temp + m, metric, presence, caps);
         Map<String, Integer> settled = new LinkedHashMap<String, Integer>();
         for (Map.Entry<String, Integer> e : now1.entrySet()) {
-            Integer keep = lastDesired.get(e.getKey());
+            String k = e.getKey();
+            Integer keep = lastDesired.get(k);
             if (keep == null) continue;   // never read yet: nothing to step from
-            settled.put(e.getKey(), withMargin(keep, e.getValue(), colder.get(e.getKey()), warmer.get(e.getKey())));
+            Integer waiting = candidate == null ? null : candidate.get(k);
+            settled.put(k, withMargin(waiting != null ? waiting : keep, e.getValue(), colder.get(k), warmer.get(k)));
         }
         String label = metric ? ComfortPolicy.formatTenths(temp) + "°C" : Math.round(temp) + "°F";
         if (settled.equals(lastDesired)) {
@@ -207,12 +214,20 @@ final class TempFollower {
             candidate = null;
             return change;
         }
-        if (candidate == null || !candidate.equals(settled)) {
+        if (candidate == null || !sameWay(lastDesired, candidate, settled)) {
             candidate = settled;
             candidateSince = now;
             note("at " + label + " the thresholds want " + diff(lastDesired, settled)
                     + "; changing it if that holds for " + STABLE_MS / 1000 + " s");
             return change;
+        }
+        if (!candidate.equals(settled)) {
+            // the temperature moved on the same way (further, or back but not past a threshold's margin): the
+            // minute keeps running, and what applies is what the temperature asks for when it's up
+            candidate = settled;
+            long left = Math.max(0L, STABLE_MS - (now - candidateSince));
+            note("at " + label + " the thresholds now want " + diff(lastDesired, settled)
+                    + "; changing it in " + (left + 999) / 1000 + " s");
         }
         if (now - candidateSince < STABLE_MS) return change;
 
@@ -277,6 +292,26 @@ final class TempFollower {
         if (keep > 0 && want < keep) return Math.max(want, Math.min(keep, colder == null ? want : colder));
         if (keep < 0 && want > keep) return Math.min(want, Math.max(keep, warmer == null ? want : warmer));
         return want;
+    }
+
+    /**
+     * Whether {@code next} changes things from {@code from} the same way as {@code waiting} does: every control
+     * either stays where it is or moves the same way (all colder: more heat, less ventilation, wheel on; or all
+     * warmer). Each control's number only goes up as it gets colder, so the sign of the difference is the way.
+     */
+    static boolean sameWay(Map<String, Integer> from, Map<String, Integer> waiting, Map<String, Integer> next) {
+        int way = 0;
+        for (Map<String, Integer> m : Arrays.asList(waiting, next)) {
+            for (Map.Entry<String, Integer> e : m.entrySet()) {
+                Integer base = from.get(e.getKey());
+                if (base == null) continue;
+                int d = Integer.signum(e.getValue() - base);
+                if (d == 0) continue;
+                if (way != 0 && d != way) return false;
+                way = d;
+            }
+        }
+        return true;
     }
 
     /** give each wanted control that reads and has no plan yet its starting point */

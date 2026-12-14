@@ -3,7 +3,9 @@ package io.github.kombatant.comfortreloaded;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 
 /**
  * The owner's settings, kept by the daemon (setting-get / setting-set).
@@ -28,23 +30,68 @@ final class CarSettings {
         this.file = file;
     }
 
-    /** the saved values (only what the owner changed); re-read if the file changed */
+    /**
+     * the saved values for the daemon's own options: when the file can't be read right now, the last values read
+     * (never the defaults over what the owner saved); re-read if the file changed
+     */
     synchronized JSONObject get() {
-        long m = file.isFile() ? file.lastModified() : 0L;
-        if (m != loadedMtime) {
-            loadedMtime = m;
-            JSONObject v = new JSONObject();
-            if (m > 0L) {
-                try {
-                    String raw = ComfortPolicy.readSmallTextFile(file.getAbsolutePath());
-                    if (!raw.trim().isEmpty()) v = new JSONObject(raw);
-                } catch (Throwable t) {
-                    WelcomeDaemon.log("settings unreadable, using defaults: " + t);
-                }
-            }
-            values = v;
+        try {
+            return read();
+        } catch (Exception e) {
+            return values;
         }
+    }
+
+    /**
+     * the saved values (only what the owner changed), for setting-get: re-read if the file changed. Throws when
+     * the file is there but can't be read (an I/O error, e.g. out of file descriptors), so a failed read is never
+     * taken for "nothing saved" and the app never falls back to the defaults (Follow outside temperature off)
+     * over the owner's settings. No file at all is the first run: nothing saved yet.
+     */
+    synchronized JSONObject read() throws Exception {
+        long m = file.isFile() ? file.lastModified() : 0L;
+        if (m == loadedMtime) return values;
+        JSONObject v = new JSONObject();
+        if (m > 0L) {
+            String raw;
+            try {
+                raw = readFile();
+            } catch (Exception e) {
+                if (m != failedMtime) WelcomeDaemon.log("settings can't be read now, keeping the last read: " + e);
+                failedMtime = m;
+                throw e;   // loadedMtime stays: the next call tries again
+            }
+            try {
+                if (!raw.trim().isEmpty()) v = new JSONObject(raw);
+            } catch (Exception e) {
+                // the file itself is broken (temp + rename makes that unlikely): nothing to retry
+                WelcomeDaemon.log("settings file isn't JSON, using defaults: " + e);
+            }
+        }
+        values = v;
+        loadedMtime = m;
         return values;
+    }
+
+    private long failedMtime = -1L;
+
+    private String readFile() throws IOException {
+        long len = file.length();
+        if (len > MAX_BYTES) throw new IOException("settings file too large (" + len + " bytes)");
+        FileInputStream in = new FileInputStream(file);
+        try {
+            byte[] buf = new byte[(int) Math.max(len, 0L) + 1];
+            int total = 0;
+            while (total < buf.length) {
+                int n = in.read(buf, total, buf.length - total);
+                if (n < 0) break;
+                total += n;
+            }
+            if (total >= buf.length) throw new IOException("settings file grew while reading");
+            return new String(buf, 0, total, "UTF-8");
+        } finally {
+            in.close();
+        }
     }
 
     /** replaces the file (temp + rename, so a power cut leaves the old or the new copy) */

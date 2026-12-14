@@ -326,7 +326,13 @@ final class CarLinkServer {
             WelcomeDaemon.log("app: " + clip(a[1], NOTE_MAX_CHARS));
             return r(0, "ok");
         }
-        if ("setting-get".equals(op)) return r(0, settings.get().toString());
+        if ("setting-get".equals(op)) {
+            try {
+                return r(0, settings.read().toString());
+            } catch (Exception e) {
+                return r(75, "settings can't be read now: " + e);   // the app keeps what it has and asks again
+            }
+        }
         if ("setting-set".equals(op)) {
             if (a.length != 2) return r(2, "setting-set <json object>");
             settings.save(new JSONObject(a[1]));

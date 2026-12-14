@@ -28,6 +28,7 @@ import java.util.Map;
 public final class ComfortEngine {
     private static final String TAG = "ComfortReloaded";
     private static final String HW_PREFS = "comfort_hw_caps";
+    private static final String SETTINGS_PREFS = "comfort_settings_cache";
     private static final File OPENLINK_BT_FILE = new File("/dev/.openlink-bt");
     private static final long COLD_BOOT_UPTIME_GUARD_MS = 26_000L;
     static final String[] READ_KEYS = {
@@ -193,6 +194,7 @@ public final class ComfortEngine {
     private final Object wakeLock = new Object();
     private final ComfortPolicy.SettingsSyncGuard syncGuard =
             new ComfortPolicy.SettingsSyncGuard();
+    private ComfortConfig saveBase;   // guarded by syncGuard: the config the pending edits started from
     private boolean wakeSignaled;
     private Thread worker;
     private Thread saveWorker;
@@ -207,7 +209,32 @@ public final class ComfortEngine {
         this.appContext = appContext;
         this.seatCaps = loadCachedSeatCapabilities(appContext);
         this.tempUnit = loadCachedTempUnit(appContext);
+        this.config = loadCachedConfig(appContext);
         this.reloadSettings = true;
+    }
+
+    /**
+     * the owner's settings as last confirmed by the daemon, so a fresh app process starts from them and not from the
+     * defaults (Follow outside temperature off); the defaults only when there is no copy yet (first run, or the app
+     * data was wiped by a NEMESIS update)
+     */
+    private static ComfortConfig loadCachedConfig(Context ctx) {
+        if (ctx == null) return ComfortConfig.defaults();
+        try {
+            String raw = ctx.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).getString("settings", null);
+            return raw == null ? ComfortConfig.defaults() : parseConfig(new JSONObject(raw));
+        } catch (Throwable ignored) {
+            return ComfortConfig.defaults();
+        }
+    }
+
+    private void cacheConfig(JSONObject saved) {
+        if (appContext == null || saved == null) return;
+        try {
+            appContext.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("settings", saved.toString()).commit();
+        } catch (Throwable ignored) {
+        }
     }
 
     private static OccupantSignalProbe.SeatCapabilities loadCachedSeatCapabilities(Context ctx) {
@@ -343,8 +370,10 @@ public final class ComfortEngine {
     public void applyUserConfig(ComfortConfig next) {
         if (next == null) return;
         synchronized (syncGuard) {
+            // what this edit was made from: the save writes only what differs from it into the saved file. Don't
+            // cancel a pending settings read here: before the first one the UI may still show defaults
+            if (saveBase == null) saveBase = this.config;
             this.config = next;
-            this.reloadSettings = false;
             syncGuard.onLocalEdit(next, SystemClock.elapsedRealtime());
             ensureSaveWorkerLocked();
             syncGuard.notifyAll();
@@ -379,6 +408,7 @@ public final class ComfortEngine {
     private void runSaveLoop() {
         while (true) {
             ComfortConfig toWrite;
+            ComfortConfig base;
             synchronized (syncGuard) {
                 long waitMs = syncGuard.msUntilNextSave(SystemClock.elapsedRealtime());
                 if (waitMs < 0L) {
@@ -396,13 +426,20 @@ public final class ComfortEngine {
                 if (toWrite == null) {
                     continue;
                 }
+                base = saveBase == null ? toWrite : saveBase;
+                saveBase = null;   // edits from now on are made from toWrite
             }
 
             try {
-                JSONObject payload = toJson(toWrite);
                 for (int attempt = 0; attempt < 2; attempt++) {
                     try {
-                        CarLink.connect().timeout(3000).saveSettings(payload);
+                        // only what the owner changed goes over the saved file: an edit made while the app still
+                        // showed the defaults (just started, the daemon not answering yet) keeps the other settings
+                        CarLink api = CarLink.connect().timeout(3000);
+                        JSONObject payload = mergeEdit(api.settings(), base, toWrite);
+                        api.saveSettings(payload);
+                        cacheConfig(payload);
+                        reloadSettings = true;   // show the merged result once nothing is pending
                         break;
                     } catch (Throwable err) {
                         if (attempt == 0 && syncGuard.msUntilNextSave(SystemClock.elapsedRealtime()) < 0L) {
@@ -641,23 +678,23 @@ public final class ComfortEngine {
                     connected = true;
                 }
 
-                if (reloadSettings) {
-                    if (syncGuard.hasPendingOrInFlightSave()) {
-                        reloadSettings = false;
-                    } else {
-                        long seqBefore = syncGuard.getConfigSeq();
-                        try {
-                            ComfortConfig parsed = parseConfig(api.settings());
-                            synchronized (syncGuard) {
-                                if (syncGuard.canApplyDirectSettings(seqBefore)) {
-                                    config = parsed;
-                                    syncGuard.onExternalSettingsApplied();
-                                }
-                                reloadSettings = false;
+                // while an edit is being saved the read waits (the save loop asks for it again when done), so the
+                // first read after the app starts is never dropped
+                if (reloadSettings && !syncGuard.hasPendingOrInFlightSave()) {
+                    long seqBefore = syncGuard.getConfigSeq();
+                    try {
+                        JSONObject saved = api.settings();
+                        ComfortConfig parsed = parseConfig(saved);
+                        synchronized (syncGuard) {
+                            if (syncGuard.canApplyDirectSettings(seqBefore)) {
+                                config = parsed;
+                                syncGuard.onExternalSettingsApplied();
+                                cacheConfig(saved);
                             }
-                        } catch (IOException e) {
-                            Log.w(TAG, "[comfort-reloaded] settings read retry later: " + e);
+                            reloadSettings = false;
                         }
+                    } catch (IOException e) {
+                        Log.w(TAG, "[comfort-reloaded] settings read retry later: " + e);
                     }
                 }
 
@@ -1301,6 +1338,24 @@ public final class ComfortEngine {
                 rearLeftPolicy, rearRightPolicy,
                 ventEnabled, ventLowF, ventMedF, ventHighF,
                 toastOnApply).withFollowTemp(followTemp).withRightHandDrive(rightHandDrive);
+    }
+
+    /**
+     * what to save for an edit: the daemon's saved values with only the keys where {@code next} differs from
+     * {@code base} (the config the edit was made from). So an edit made while the app still had the defaults
+     * (it had just started and couldn't read the settings yet) never writes them over the owner's other settings.
+     */
+    static JSONObject mergeEdit(JSONObject saved, ComfortConfig base, ComfortConfig next) throws JSONException {
+        JSONObject out = new JSONObject(saved == null ? "{}" : saved.toString());
+        JSONObject from = toJson(base);
+        JSONObject to = toJson(next);
+        java.util.Iterator<?> keys = to.keys();
+        while (keys.hasNext()) {
+            String k = (String) keys.next();
+            Object v = to.get(k);
+            if (!v.equals(from.opt(k))) out.put(k, v);
+        }
+        return out;
     }
 
     public static JSONObject toJson(ComfortConfig c) throws JSONException {
