@@ -23,14 +23,14 @@ import java.util.Map;
  * wallpaper and fonts follow the owner's ccNC theme when ccNC is installed ({@link CcncLook}).
  *
  * Categories: Overview (outside temperature, live seats as in ccNC's seat pop-up, recent activity, climate
- * check), Seats & Wheel (automatic climate switches, passenger and rear policies), Thresholds, Startup Notice.
+ * check), Cabin Options (automatic climate switches, passenger and rear policies), Thresholds, Startup Notice.
  */
 public final class MainActivity extends Activity implements ComfortEngine.Listener {
     private static final int TAB_OVERVIEW = 0;
     private static final int TAB_SEATS = 1;
     private static final int TAB_THRESHOLDS = 2;
     private static final int TAB_STARTUP = 3;
-    private static final String[] TAB_NAMES = { "Overview", "Seats & Wheel", "Thresholds", "Startup Notice" };
+    private static final String[] TAB_NAMES = { "Overview", "Cabin Options", "Thresholds", "Startup Notice" };
 
     private static final String[][] POLICY_OPTIONS = {
         { ComfortConfig.POLICY_OFF, "Off" },
@@ -361,7 +361,7 @@ public final class MainActivity extends Activity implements ComfortEngine.Listen
         chip.setCompoundDrawablesWithIntrinsicBounds(g, null, null, null);
     }
 
-    // ---- Seats & Wheel ----
+    // ---- Cabin Options ----
 
     private View buildSeats() {
         LinearLayout c = column();

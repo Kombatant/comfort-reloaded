@@ -13,9 +13,9 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
 
 ![Overview: outside temperature, car status, and the heat level of each seat and the steering wheel](docs/screenshots/overview.png)
 
-![Seats & Wheel: automatic climate, follow outside temperature, steering wheel heat and seat ventilation switches](docs/screenshots/seats-and-wheel.png)
+![Cabin Options: automatic climate, follow outside temperature, steering wheel heat and seat ventilation switches](docs/screenshots/cabin-options.png)
 
-![Seats & Wheel, further down: passenger and rear seat choices, and the driver's seat side (left or right-hand drive)](docs/screenshots/seats-and-wheel-other-seats.png)
+![Cabin Options, further down: passenger and rear seat choices, and the driver's seat side (left or right-hand drive)](docs/screenshots/cabin-options-other-seats.png)
 
 ---
 
@@ -39,7 +39,7 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   the driver's and the front passenger's windows (the driver's first, the passenger's 1.5 s later), with the
   same full-close command as the car's voice control. It has to be quick: the car takes the command only for a
   moment after it is switched off (a minute later it ignores it), so it happens before you open a door. The
-  rear windows can't be controlled. Turn it off under Seats & Wheel → Windows.
+  rear windows can't be controlled. Turn it off under Cabin Options → Windows.
 - **Follow outside temperature** *(off by default)*. Keeps stepping the seats and wheel during the drive when
   the temperature crosses a threshold. It needs a 1 °C / 2 °F margin past the threshold, held for a minute, so
   a reading hovering on a threshold doesn't toggle anything. Adjust a seat or the wheel by hand and Comfort
@@ -57,7 +57,7 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
   turned down.
 - **Startup notice dismissal** *(off by default)*. Confirms the Park safety notice on cold boot and QuickBoot
   wake. Only in Park, once per start.
-- **ccNC-style screen.** Full screen, with a category list (Overview, Seats & Wheel, Thresholds, Startup
+- **ccNC-style screen.** Full screen, with a category list (Overview, Cabin Options, Thresholds, Startup
   Notice) and the seats drawn as in ccNC's seat pop-up. With
   [ccnc-gen5w](https://github.com/JacobPantuso/ccnc-gen5w) installed it follows your ccNC theme, accent,
   wallpaper and fonts, including installed theme packs and their fonts, and shows ccNC's seat and wheel icons;
