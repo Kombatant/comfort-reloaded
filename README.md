@@ -11,11 +11,11 @@ reworked to run on NEMESIS alone and with an interface that follows a ccNC-style
 
 **Consider this an early alpha release, use at your own risk!**
 
-![Overview: outside temperature, car status, and the heat level of each seat and the steering wheel](docs/screenshots/overview.png)
+![Overview: outside temperature, car status, the heat level of each seat and the steering wheel, and the front defrost and rear window buttons](docs/screenshots/overview.png)
 
-![Cabin Options: automatic climate, follow outside temperature, steering wheel heat and seat ventilation switches](docs/screenshots/cabin-options.png)
+![Cabin Options: automatic climate, follow outside temperature, steering wheel heat, front defrost and rear window heat switches](docs/screenshots/cabin-options.png)
 
-![Cabin Options, further down: passenger and rear seat choices, and the driver's seat side (left or right-hand drive)](docs/screenshots/cabin-options-other-seats.png)
+![Cabin Options, further down: rear seat choices, closing the front windows when the car is switched off, and the driver's seat side (left or right-hand drive)](docs/screenshots/cabin-options-other-seats.png)
 
 ---
 
